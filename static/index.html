@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>发布助手</title>
+<link rel="icon" href="/static/ship.svg">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app" v-cloak>
+  <header class="top">
+    <div class="brand" @click="go('tasks')">
+      <img class="logo" src="/static/ship.svg" alt="">
+      <span>发布助手</span>
+    </div>
+    <nav>
+      <a :class="{on: view==='tasks' || view==='task'}" @click="go('tasks')">📋 任务</a>
+      <a :class="{on: view==='blocks'}" @click="go('blocks')">🧱 合并顺序</a>
+      <a :class="{on: view==='settings'}" @click="go('settings')">⚙️ 设置</a>
+    </nav>
+  </header>
+
+  <!-- ===================== 任务列表 ===================== -->
+  <main class="wrap" v-if="view==='tasks'">
+    <div class="bar">
+      <div><h2>发布任务</h2><div class="sub">一个任务 = 一个需求，可以发布到多个环境</div></div>
+      <div class="grow"></div>
+      <div class="search"><span>🔍</span><input v-model="query" @input="onSearch" placeholder="搜索 需求编号 / 需求名称 / 开发分支"><a v-if="query" @click="clearSearch" title="清空">✕</a></div>
+      <label class="hint check"><input type="checkbox" v-model="showArchived" @change="limit=30;loadTasks()"> 显示已归档</label>
+      <button class="btn pri" @click="openTask()">＋ 新建任务</button>
+    </div>
+
+    <div class="blank" v-if="!tasks.length && query">
+      <div class="big">🔍</div>
+      <div>没有找到「{{ query }}」</div>
+      <div class="hint">可以搜需求编号、需求名称、开发分支的一部分，多个词用空格隔开</div>
+    </div>
+    <div class="blank" v-else-if="!tasks.length">
+      <div class="big">🚀</div>
+      <div>还没有任务</div>
+      <div class="hint">先到「设置」填好 GitLab 和 Jenkins，再点右上角「新建任务」</div>
+    </div>
+    <div class="hint" style="margin-bottom:10px" v-if="query && tasks.length">找到 {{ total }} 个任务</div>
+
+    <div class="grid">
+      <div class="card tcard" v-for="t in tasks" :key="t.id" @click="openDetail(t.id)">
+        <div class="bd">
+          <div class="row" style="margin-bottom:8px">
+            <span class="tag pri" v-if="t.req_no">{{ t.req_no }}</span>
+            <span class="hint">{{ t.project_count }} 个工程</span>
+            <span class="badge" :class="sqlPending(t) ? 'red' : 'green'" v-if="t.sql_count" :title="sqlPending(t) ? '还有环境没刷 SQL' : '所有环境都已刷'">{{ sqlPending(t) ? 'SQL 未刷' : 'SQL 已刷' }} · {{ t.sql_count }} 条</span>
+          </div>
+          <div class="ttl">{{ t.req_name || '（未命名）' }}</div>
+          <div class="chip"><span class="g">⎇</span>{{ t.source_branch || '未填分支' }}</div>
+          <div class="mini" v-for="g in t.targets" :key="g.id">
+            <div class="mini-hd">
+              <b>{{ g.label }}</b>
+              <span class="badge blue" v-if="g.run_state==='running'">运行中</span>
+              <span class="grow"></span>
+              <span class="hint">合并 {{ g.merge_total ? g.merged + '/' + g.merge_total : '无需' }} · 发布 {{ g.build_total ? g.built + '/' + g.build_total : '无需' }}</span>
+            </div>
+            <div class="progress two">
+              <i class="m" :style="{width: pct(g.merged,g.merge_total)+'%'}"></i>
+              <i class="d" :style="{width: pct(g.built,g.build_total)+'%'}"></i>
+            </div>
+          </div>
+          <div class="hint" style="margin-top:12px" v-if="!t.targets.length">还没有发布目标</div>
+        </div>
+      </div>
+    </div>
+    <div style="text-align:center;margin-top:20px" v-if="tasks.length < total">
+      <button class="btn" @click="loadMore">加载更多（还有 {{ total - tasks.length }} 个）</button>
+    </div>
+  </main>
+
+  <!-- ===================== 任务详情 ===================== -->
+  <main class="wrap" v-if="view==='task' && task">
+    <div class="crumb"><button class="btn back" @click="go('tasks')" title="返回全部任务"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>全部任务</button></div>
+    <div class="bar head">
+      <div>
+        <div class="row" style="gap:8px">
+          <span class="tag pri" v-if="task.req_no">{{ task.req_no }}</span>
+          <h2>{{ task.req_name || '（未命名）' }}</h2>
+        </div>
+        <div class="row" style="margin-top:6px;gap:8px">
+          <span class="chip"><span class="g">⎇</span>{{ task.source_branch }}<button class="cp" @click.stop="copy(task.source_branch, '已复制开发分支')" title="复制开发分支"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></span>
+          <span class="hint">{{ task.project_ids.length }} 个工程</span>
+          <a v-if="task.design_link" :href="task.design_link" target="_blank" class="hint">📄 设计文档</a>
+        </div>
+      </div>
+      <div class="grow"></div>
+      <button class="btn" @click="openTask(task)">编辑任务</button>
+      <button class="btn" @click="archive(task)">{{ task.archived ? '取消归档' : '归档' }}</button>
+      <button class="btn danger" @click="removeTask(task)">删除</button>
+    </div>
+
+    <div class="card sqlcard" :class="{warn: task.sqls.length}">
+      <div class="hd clickable" @click="sqlOpen=!sqlOpen">
+        <span class="chev" :class="{open: sqlOpen}">▸</span><span class="ico">🗄</span><b>要刷的 SQL</b>
+        <span class="badge red" v-if="task.sqls.length">有 {{ task.sqls.length }} 条 SQL 要刷</span>
+        <span class="hint" v-else-if="task.sql_fetched_at">没有找到表结构、INSERT、UPDATE 语句</span>
+        <span class="hint" v-else>还没有读取设计文档</span>
+        <span class="hint" v-if="task.sql_fetched_at">来自「{{ task.sql_title }}」 · {{ task.sql_fetched_at.slice(5,16) }}</span>
+        <div class="grow"></div>
+        <button class="btn sm pri" v-if="!sqlOpen && task.sqls.length" @click.stop="copySql('all')" title="复制全部 SQL">📋 复制全部</button>
+        <button class="btn sm" v-if="sqlOpen" @click.stop="fetchSql" :disabled="sqlBusy" :title="task.design_url ? '' : '先在「编辑任务」里填设计文档页面 ID'">{{ sqlBusy ? '读取中…' : '🔄 从 Confluence 读取' }}</button>
+        <button class="btn sm" v-if="sqlOpen" @click.stop="sp.open=true; sp.text=''">粘贴 SQL</button>
+        <button class="btn sm danger" v-if="sqlOpen && task.sqls.length" @click.stop="clearSql">清空</button>
+        <button class="btn sm tog" @click.stop="sqlOpen=!sqlOpen">{{ sqlOpen ? '收起' : '查看' }}</button>
+      </div>
+      <div class="bd" v-if="sqlOpen && task.sqls.length">
+        <div class="row sqlbar">
+          <button class="btn pri" @click="copySql('all')">📋 复制全部（{{ task.sqls.length }}）</button>
+          <button class="btn" :disabled="!sqlN('ddl')" @click="copySql('ddl')">复制表结构（{{ sqlN('ddl') }}）</button>
+          <button class="btn" :disabled="!sqlN('dml')" @click="copySql('dml')">复制 INSERT / UPDATE（{{ sqlN('dml') }}）</button>
+          <label class="check hint"><input type="checkbox" v-model="sqlStrip" @change="saveSqlStrip"> 复制时去掉表结构里的 COMMENT</label>
+        </div>
+        <div class="sqlmeta">
+          <span class="hint">要刷的库：</span>
+          <span class="chip sm" v-for="d in sqlDbs" :key="d">{{ d }}</span>
+          <span class="hint" v-if="!sqlDbs.length">文档里没有找到「库：xxx」，请自己确认在哪个库执行</span>
+        </div>
+        <div class="sqllist">
+          <details v-for="s in task.sqls" :key="s.id">
+            <summary>
+              <span class="tag" :class="s.kind==='ddl' ? 'pri' : ''">{{ s.kind==='ddl' ? '表结构' : '数据' }}</span>
+              <span class="lbl">{{ s.label }}</span>
+              <span class="tag" v-if="s.db" title="要在这个库里执行">库 {{ s.db }}</span>
+              <span class="grow"></span>
+              <button class="btn sm" @click.stop.prevent="copyOne(s)">复制</button>
+              <button class="icon" @click.stop.prevent="delSql(s)" title="不要这一条">✕</button>
+            </summary>
+            <pre>{{ sqlStrip ? s.plain : s.sql }}</pre>
+          </details>
+        </div>
+      </div>
+      <div class="bd flush" v-if="sqlOpen && task.sql_skipped">
+        <div class="alert">没有提取这些语句（只提取表结构、INSERT、UPDATE），需要的话请自己看文档：{{ task.sql_skipped.split('\n').join('；') }}</div>
+      </div>
+    </div>
+
+    <div class="envtabs">
+      <button class="envtab" v-for="g in task.targets" :key="g.id" :class="[{on: g.id===curGid}, g.run_state]" @click="selTarget(g)">
+        <span class="env-dot" :class="{live: g.running}"></span>{{ g.label }}
+        <span class="etag" v-if="g.run_state!=='idle' && g.run_state!=='done'">{{ runBadge(g).t }}</span>
+        <span class="etag ok" v-else-if="g.run_state==='done'">✓</span>
+        <i class="sqldot" v-if="task.sqls.length && !g.sql_done" title="SQL 还没刷"></i>
+      </button>
+      <button class="envtab add" @click="envs.length ? am = true : addTarget(null)" title="给这个任务再加一个发布环境">＋ 添加发布目标</button>
+    </div>
+
+    <div class="card tgt" v-for="g in shownTargets()" :key="g.id" :class="g.run_state">
+      <div class="hd">
+        <span class="env-dot" :class="{live: g.running}"></span>
+        <b class="env-name">{{ g.label }}</b>
+        <span class="chip sm">合并到 <code>{{ g.target_branch }}</code><button class="cp" @click.stop="copy(g.target_branch, '已复制目标分支')" title="复制目标分支"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></span>
+        <span class="chip sm">发布 <code>{{ g.jenkins_env }}</code></span>
+        <span class="chip sm">{{ g.auto_merge ? '自动合并' : '手动合并' + (g.assignee_name ? ' · ' + g.assignee_name : '') }}</span>
+        <div class="grow"></div>
+        <button class="btn sm" v-if="task.sqls.length" :class="g.sql_done ? '' : 'danger'" @click="toggleSqlDone(g)" :title="g.sql_done ? '点一下改回未刷' : '在这个环境刷完 SQL 后点一下'">{{ g.sql_done ? '✓ SQL 已刷' : '⚠ SQL 未刷' }}</button>
+        <span class="badge" :class="runBadge(g).c" v-if="g.run_state!=='idle' || g.run_msg">{{ runBadge(g).t }}</span>
+        <button class="btn sm" @click="toggleLogs(g)">📜 日志</button>
+        <button class="btn sm" @click="editTarget(g)" :disabled="g.running">修改</button>
+        <button class="btn sm danger" @click="removeTarget(g)" :disabled="g.running">删除</button>
+      </div>
+      <div class="bd flush" v-if="g.run_state==='failed' || g.run_state==='stopped' || g.run_state==='done' || (g.run_state==='idle' && g.run_msg)">
+        <div class="alert" :class="g.run_state==='failed' ? 'err' : g.run_state==='done' ? 'ok' : ''">{{ g.run_msg }}</div>
+      </div>
+      <div class="bd flush" v-if="missing(g).length">
+        <div class="alert err">
+          {{ missing(g).length }} 个工程缺少目标分支 <code>{{ g.target_branch }}</code>：{{ missing(g).map(r=>r.name).join('、') }}
+          <button class="btn sm" @click="copy(missing(g).map(r=>r.name).join('\n'), '已复制缺失工程清单')">复制清单</button>
+        </div>
+      </div>
+
+      <div class="tbl">
+      <table>
+        <thead><tr>
+          <th style="width:36px"><input type="checkbox" :checked="g.rows.every(r=>r.enabled)" @change="toggleAll(g,$event.target.checked)" title="全选/全不选"></th>
+          <th style="width:130px">合并顺序</th><th>工程</th><th>合并</th><th>CI</th><th>发布</th><th>制品</th><th style="width:190px"></th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="(r,i) in g.rows" :key="r.project_id" :class="{off: !r.enabled}">
+            <td><input type="checkbox" :checked="!!r.enabled" :disabled="g.running" @change="setEnabled(g,r,$event.target.checked)"></td>
+            <td class="waitfor"><span class="tag pri" v-if="r.block" :title="r.wait_for.length ? '等 ' + r.wait_for.join('、') : '第一块，不用等'">{{ r.block }}</span><span class="hint" v-else>立即合并</span></td>
+            <td><div class="proj">{{ r.name }}<button class="cp" @click.stop="copy(r.name, '已复制工程名')" title="复制工程名"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div><span class="tag">{{ r.type_label }}</span></td>
+            <td>
+              <a v-if="r.mr_url" class="badge link" :class="mergeBadge(r.merge_state).c" :href="r.mr_url" target="_blank" :title="'打开 GitLab 的 MR !' + r.mr_iid">{{ mergeBadge(r.merge_state).t }}</a>
+              <span v-else class="badge" :class="mergeBadge(r.merge_state).c">{{ mergeBadge(r.merge_state).t }}</span>
+              <span class="hint" v-if="r.mr_url"> !{{ r.mr_iid }}</span>
+              <div class="msg" :class="{err: isBad(r.merge_state)}" v-if="r.merge_msg && r.merge_state!=='done'">{{ r.merge_msg }}</div>
+              <button class="btn sm danger" v-if="canClose(r)" @click="closeMr(g,r)" style="margin-top:4px" title="关闭这个 MR，不合并">关闭 MR</button>
+            </td>
+            <td>
+              <a v-if="r.ci_url" class="badge link" :class="ciBadge(r.ci_state)" :href="r.ci_url" target="_blank" title="打开流水线">{{ r.ci_state }}</a>
+              <span class="hint" v-else>—</span>
+            </td>
+            <td>
+              <span class="tag" v-if="r.no_deploy && r.build_state==='todo'" title="在「设置 → 工程清单」里标记的依赖工程，只合并，不发布">依赖 · 无需发布</span>
+              <template v-if="!(r.no_deploy && r.build_state==='todo')">
+              <a v-if="r.build_url" class="badge link" :class="buildBadge(r.build_state).c" :href="r.build_url+'/console'" target="_blank" :title="'打开 Jenkins 构建日志 #' + r.build_no">{{ buildBadge(r.build_state).t }}</a>
+              <span v-else class="badge" :class="buildBadge(r.build_state).c">{{ buildBadge(r.build_state).t }}</span>
+              <span class="hint" v-if="r.build_url"> #{{ r.build_no }}</span>
+              <span class="hint" v-if="r.needs_deploy && r.build_state!=='building'"> · 待发布</span>
+              </template>
+              <div class="msg err" v-if="r.build_state==='failed'">{{ r.build_msg }}</div>
+              <button class="btn sm danger" v-if="g.running && (r.build_state==='building' || r.build_state==='queued')" @click="cancelBuild(g,r)" style="margin-top:4px">取消构建</button>
+            </td>
+            <td><span class="artifact" v-if="r.artifact" @click="copy(r.artifact,'已复制 '+r.artifact)" title="点击复制">{{ r.artifact }}<em>复制</em></span><span class="hint" v-else>—</span></td>
+            <td class="acts">
+              <button class="btn sm" v-if="r.merge_state==='no_target'" @click="createBranch(g,r)">创建分支</button>
+              <button class="btn sm" :disabled="g.running" @click="runRow(g,r,'merge')" title="只合并这个工程">合并</button>
+              <button class="btn sm" :disabled="(g.running && !canDeployNow(g,r)) || !!r.no_deploy" @click="runRow(g,r,'deploy')" :title="canDeployNow(g,r) ? '已合并，不用等 CI，现在就发布' : '只发布这个工程'">发布</button>
+              <button class="icon" :disabled="g.running" @click="resetRow(g,r)" title="重置状态">⟲</button>
+            </td>
+          </tr>
+          <tr v-if="!g.rows.length"><td colspan="8" class="blank">这个任务还没有工程</td></tr>
+        </tbody>
+      </table>
+      </div>
+
+      <div class="ft act">
+        <template v-if="!g.running">
+          <button class="btn" @click="preflight(g)">🔍 预检</button>
+          <span class="step">
+            <button class="btn" @click="start(g,'merge')"><i>1</i> 创建 MR 并合并</button>
+            <span class="arr">→</span>
+            <button class="btn" @click="openPublish(g,'deploy')"><i>2</i> 发布 Jenkins</button>
+          </span>
+          <button class="btn pri" @click="openPublish(g,'all')">⚡ 一键合并并发布</button>
+        </template>
+        <template v-else>
+          <button class="btn danger" @click="stop(g)">■ 停止</button>
+          <button class="btn pri" v-if="deployable(g).length" @click="deployMerged(g)" title="已合并的工程不用等 CI，现在就发布">🚀 现在发布已合并的（{{ deployable(g).length }}）</button>
+        </template>
+        <button class="btn danger" v-if="openMrs(g).length" @click="closeAll(g)" title="关闭还没合并的 MR，不合并">✕ 一键关闭 MR（{{ openMrs(g).length }}）</button>
+        <div class="grow"></div>
+        <span class="hint">{{ g.rows.filter(r=>r.artifact).length }} 个制品</span>
+        <button class="btn" :disabled="!g.rows.some(r=>r.artifact)" @click="copy(artifacts(g), '已复制全部制品名')">📋 复制全部制品名</button>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ===================== 合并顺序 ===================== -->
+  <main class="wrap" v-if="view==='blocks'">
+    <div class="bar"><div><h2>合并顺序</h2>
+      <div class="sub">顺序块从上到下依次合并：上一块的工程全部合并并通过 CI，再合并下一块。同一块里的工程一起合并。没放进块里的工程立即合并，不等任何块。</div></div>
+      <div class="grow"></div><button class="btn pri" @click="addBlock">＋ 新建顺序块</button></div>
+
+    <div class="blocks">
+      <div class="blist">
+        <div class="hint blank card" v-if="!blk.list.length">还没有顺序块，所有工程都会立即一起合并。点右上角「新建顺序块」，再把工程放进去。</div>
+        <template v-for="(b,i) in blk.list" :key="i">
+          <div class="arrow" v-if="i>0">↓ 上一块合并并通过 CI 后</div>
+          <div class="block" :class="{over: blk.over===i}" @dragover.prevent="blk.over=i" @dragleave="blk.over=null" @drop.prevent="dropOn(i)">
+            <div class="bh">
+              <span class="no">{{ i+1 }}</span>
+              <input class="bname" v-model="b.name" @change="saveBlocks()">
+              <span class="hint">{{ b.ids.length }} 个工程</span>
+              <div class="grow"></div>
+              <button class="btn sm pri" v-if="blk.sel.length" @click="moveTo(i, blk.sel)">放入选中的 {{ blk.sel.length }} 个</button>
+              <button class="icon" :disabled="i===0" @click="moveBlock(i,-1)" title="上移">↑</button>
+              <button class="icon" :disabled="i===blk.list.length-1" @click="moveBlock(i,1)" title="下移">↓</button>
+              <button class="icon" @click="delBlock(i)" title="删除这个块（工程回到「立即合并」）">✕</button>
+            </div>
+            <div class="bb">
+              <span class="pchip" v-for="id in b.ids" :key="id" draggable="true" @dragstart="dragStart(id,$event)" @dragend="blk.over=null">
+                {{ pname(id) }}<i @click="moveTo(null,[id])" title="移出这个块">✕</i>
+              </span>
+              <span class="hint" v-if="!b.ids.length">把工程拖到这里，或先在右边点选工程再点「放入选中」</span>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <div class="pool" :class="{over: blk.over==='pool'}" @dragover.prevent="blk.over='pool'" @dragleave="blk.over=null" @drop.prevent="dropOn(null)">
+        <div class="ph"><b>立即合并</b><span class="hint">没放进块里的工程（{{ poolAll.length }}）</span></div>
+        <input v-model="blk.filter" placeholder="搜索工程" style="width:100%;margin-bottom:8px">
+        <div class="row" style="margin-bottom:8px;gap:8px" v-if="pool.length">
+          <button class="btn sm" @click="blk.sel = pool.map(p=>p.id)">全选</button>
+          <button class="btn sm" @click="blk.sel = []" :disabled="!blk.sel.length">清除选择</button>
+        </div>
+        <div class="pbody">
+          <template v-for="g in poolGroups" :key="g.label">
+            <div class="gl">{{ g.label }}</div>
+            <span class="pchip" v-for="p in g.items" :key="p.id" :class="{sel: blk.sel.includes(p.id)}" draggable="true"
+                  @click="toggleSel(p.id)" @dragstart="dragStart(p.id,$event)" @dragend="blk.over=null">{{ p.name }}</span>
+          </template>
+          <div class="hint" v-if="!pool.length">{{ poolAll.length ? '没有匹配的工程' : '所有工程都在块里了' }}</div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===================== 设置 ===================== -->
+  <main class="wrap narrow" v-if="view==='settings' && settings">
+    <div class="bar"><div><h2>设置</h2><div class="sub">保存在本机，Token 不会显示出来</div></div><div class="grow"></div>
+      <button class="btn danger" @click="shutdown" title="停止所有运行并关闭本服务">关闭服务</button>
+      <button class="btn" @click="testConn">测试连接</button>
+      <button class="btn pri" @click="saveSettings">保存</button>
+    </div>
+    <div class="alert" :class="v.ok ? 'ok' : 'err'" v-for="(v,k) in testRes" :key="k">{{ {gitlab:'GitLab', jenkins:'Jenkins', confluence:'Confluence'}[k] }}：{{ v.msg }}</div>
+
+    <div class="card"><div class="hd"><span class="ico">🦊</span><b>GitLab</b></div><div class="bd">
+      <label class="f"><span>地址</span><input v-model="settings.gitlab_url" placeholder="https://gitlab.example.com"></label>
+      <label class="f"><span>Access Token（需要 api 权限）</span><input type="password" v-model="settings.gitlab_token" placeholder="glpat-..."></label>
+    </div></div>
+
+    <div class="card"><div class="hd"><span class="ico">📘</span><b>Confluence</b><span class="hint">读取设计文档里的 SQL</span></div><div class="bd">
+      <label class="f"><span>地址（Cloud 要带 /wiki，例如 https://xxx.atlassian.net/wiki；自建的填站点根地址）</span><input v-model="settings.confluence_url" placeholder="https://wiki.example.com"></label>
+      <div class="row">
+        <label class="f grow"><span>账号（自建用「个人访问令牌」时留空；Cloud 填邮箱）</span><input v-model="settings.confluence_user"></label>
+        <label class="f grow"><span>Token</span><input type="password" v-model="settings.confluence_token"></label>
+      </div>
+    </div></div>
+
+    <div class="card"><div class="hd"><span class="ico">🛠</span><b>Jenkins</b></div><div class="bd">
+      <label class="f"><span>地址</span><input v-model="settings.jenkins_url" placeholder="https://jenkins.example.com"></label>
+      <div class="row">
+        <label class="f grow"><span>账号</span><input v-model="settings.jenkins_user"></label>
+        <label class="f grow"><span>API Token</span><input type="password" v-model="settings.jenkins_token"></label>
+      </div>
+      <label class="f"><span>Jenkins job 命名（{name} 会换成 GitLab 工程名；工程清单里单独填了 job 的优先）</span><input v-model="settings.jenkins_job_template" placeholder="k8s-compile-uat-{name}"></label>
+      <div class="row">
+        <label class="f grow"><span>分支参数名</span><input v-model="settings.jenkins_branch_param" placeholder="branch"></label>
+        <label class="f grow"><span>环境参数名（留空：环境名本身是勾选参数，如 uat5=true）</span><input v-model="settings.jenkins_env_param"></label>
+      </div>
+      <label class="f"><span>其他固定参数（JSON，可空）</span><input v-model="settings.jenkins_extra_params" placeholder='{"upload_artifactory":"true"}'></label>
+      <label class="f"><span>制品名正则（留空用默认：名称-14位时间.jar）</span><input v-model="settings.artifact_regex" placeholder="([\w.-]+-\d{14}\.jar)"></label>
+      <label class="hint check"><input type="checkbox" :checked="settings.verify_ssl==='1'" @change="settings.verify_ssl=$event.target.checked?'1':'0'"> 校验 HTTPS 证书（内网自签证书请不要勾）</label>
+      <div class="row" style="margin-top:14px">
+        <input v-model="probeJob" placeholder="输入一个 Jenkins job 名，查看它的参数" style="width:340px">
+        <button class="btn" @click="probe">读取参数</button>
+      </div>
+      <table v-if="probeRes.length" style="margin-top:8px"><thead><tr><th>参数名</th><th>类型</th><th>默认值</th><th>可选值</th></tr></thead>
+        <tbody><tr v-for="p in probeRes" :key="p.name"><td><code>{{ p.name }}</code></td><td>{{ p.type }}</td><td>{{ p.default }}</td><td class="hint">{{ (p.choices||[]).join(' / ') }}</td></tr></tbody></table>
+    </div></div>
+
+    <div class="card"><div class="hd"><span class="ico">🎯</span><b>发布环境</b><span class="hint">任务里点一下就能套用；分支里的日期用 {YYYY}.{MM}.{DD}</span></div><div class="bd">
+      <table><thead><tr><th>名称</th><th>目标分支</th><th>今天会是</th><th>Jenkins 环境</th><th>自动合并</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="e in envs" :key="e.id">
+            <td><input v-model="e.label" @change="saveEnv(e)"></td>
+            <td><input v-model="e.target_branch" @change="saveEnv(e)"></td>
+            <td class="hint">{{ preview(e.target_branch) }}</td>
+            <td><input v-model="e.jenkins_env" @change="saveEnv(e)" style="width:90px"></td>
+            <td><input type="checkbox" :checked="!!e.auto_merge" @change="e.auto_merge=$event.target.checked?1:0; saveEnv(e)"></td>
+            <td><button class="icon" @click="delEnv(e)">✕</button></td>
+          </tr>
+          <tr>
+            <td><input v-model="newEnv.label" placeholder="如：预发环境"></td>
+            <td><input v-model="newEnv.target_branch" placeholder="uat2"></td><td></td>
+            <td><input v-model="newEnv.jenkins_env" placeholder="uat2" style="width:90px"></td>
+            <td><input type="checkbox" v-model="newEnv.auto_merge"></td>
+            <td><button class="btn sm pri" @click="addEnv">添加</button></td>
+          </tr>
+        </tbody></table>
+    </div></div>
+
+    <div class="card"><div class="hd"><span class="ico">📦</span><b>工程清单</b><span class="hint">类型按名称自动识别；合并先后在「合并关系」里设置</span></div><div class="bd">
+      <div class="syncbox">
+        <div class="row" style="align-items:flex-start">
+          <label class="f grow" style="margin:0"><span>自动获取：GitLab 分组路径（一行一个，含子分组）</span>
+            <textarea v-model="settings.gitlab_groups" rows="2" placeholder="例如：yofoto/biz"></textarea></label>
+          <label class="f" style="margin:0;width:200px"><span>名称包含（可空）</span><input v-model="settings.gitlab_group_filter" placeholder="biz-"></label>
+          <button class="btn pri" style="margin-top:22px" @click="syncGroups" :disabled="syncing">{{ syncing ? '同步中…' : '同步分组工程' }}</button>
+        </div>
+        <div class="hint" style="margin-top:6px">已有的不会重复添加；新建任务时也会自动同步一次。</div>
+        <div class="hint" style="color:var(--ok)" v-if="syncMsg">{{ syncMsg }}</div>
+        <div class="hint" style="color:var(--err)" v-for="e in syncErrs" :key="e">{{ e }}</div>
+      </div>
+      <table style="margin-top:14px"><thead><tr><th>名称</th><th>GitLab 路径</th><th>Jenkins job</th><th>类型</th><th title="纯依赖的工程：会合并，但不发布">依赖工程<br><span class="hint">只合并不发布</span></th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="p in projects" :key="p.id">
+            <td><input v-model="p.name" @change="saveProject(p)"></td>
+            <td><input v-model="p.gitlab_path" @change="saveProject(p)" style="width:100%"></td>
+            <td><input v-model="p.jenkins_job" @change="saveProject(p)" :placeholder="p.job_eff" style="width:100%"></td>
+            <td><select v-model="p.type" @change="saveProject(p)">
+              <option value="">自动（{{ p.type_label }}）</option>
+              <option value="common">公共组件</option><option value="bizcomp">业务组件</option><option value="center">业务中心</option><option value="other">其他</option><option value="appcomp">应用组件</option><option value="app">应用层</option>
+            </select></td>
+            <td style="text-align:center"><input type="checkbox" :checked="!!p.no_deploy" @change="p.no_deploy = $event.target.checked ? 1 : 0; saveProject(p)" title="勾上：只合并，不发布"></td>
+            <td><button class="icon" @click="delProject(p)">✕</button></td>
+          </tr>
+          <tr v-if="!projects.length"><td colspan="6" class="blank">还没有工程。填好分组后点「同步分组工程」，或在下面批量添加。</td></tr>
+        </tbody></table>
+      <div class="row" style="margin-top:12px;align-items:flex-start">
+        <textarea v-model="bulkText" rows="3" style="flex:1;min-width:320px" placeholder="手动批量添加，一行一个：GitLab路径 [Jenkins job，不写则按命名规则]&#10;group/biz-center-trade&#10;group/biz-mall-application"></textarea>
+        <button class="btn" @click="bulkAdd">批量添加</button>
+      </div>
+    </div></div>
+  </main>
+
+  <!-- ===================== 弹窗：任务 ===================== -->
+  <div class="mask" v-if="tm.open" @mousedown.self="tm.open=false">
+    <div class="modal">
+      <div class="hd">{{ tm.id ? '编辑任务' : '新建任务' }}</div>
+      <div class="bd">
+        <label class="f"><span>设计文档（Confluence 页面 ID，也可贴完整链接）。保存后会自动读取里面的 SQL</span>
+          <div class="row">
+            <input v-model="tm.design_url" placeholder="92782230" style="flex:1" @change="autoParse" @keyup.enter="parseDoc">
+            <button class="btn" @click.prevent="parseDoc" :disabled="tm.parsing">{{ tm.parsing ? '识别中…' : '从文档识别' }}</button>
+          </div>
+          <div class="hint" style="margin-top:4px" v-if="tm.parseMsg">{{ tm.parseMsg }}</div>
+          <div class="hint" style="color:var(--err)" v-for="w in tm.parseWarn" :key="w">{{ w }}</div>
+        </label>
+        <div class="row">
+          <label class="f" style="width:160px"><span>需求编号</span><input v-model="tm.req_no"></label>
+          <label class="f grow"><span>需求名称</span><input v-model="tm.req_name"></label>
+        </div>
+        <label class="f"><span>开发分支</span>
+          <div class="row">
+            <input v-model="tm.source_branch" placeholder="feature/xxx" style="flex:1" @change="autoScan" @keyup.enter="scan">
+            <button class="btn" @click.prevent="scan" :disabled="tm.scanning">{{ tm.scanning ? '识别中…' : '自动识别工程' }}</button>
+          </div>
+          <div class="hint" style="margin-top:4px" v-if="tm.scanMsg">{{ tm.scanMsg }}</div>
+          <div class="hint" style="color:var(--err)" v-for="e in tm.scanErrs" :key="e">{{ e }}</div>
+        </label>
+        <div class="row" style="margin-bottom:6px"><b>涉及工程</b><span class="hint">已选 {{ tm.ids.length }}</span><div class="grow"></div>
+          <input v-model="tm.filter" placeholder="搜索" style="width:160px"></div>
+        <div class="hint" v-if="!projects.length">还没有工程，请先到「设置」里添加。</div>
+        <div class="selbox" v-if="selectedProjects.length">
+          <div class="row" style="margin-bottom:6px">
+            <b>已选工程</b><span class="hint">{{ selectedProjects.length }} 个，点 ✕ 可移除</span><div class="grow"></div>
+            <button class="btn sm" @click.prevent="copy(selectedProjects.map(p=>p.name).join('\n'), '已复制 '+selectedProjects.length+' 个工程名')">复制名称</button>
+            <button class="btn sm" @click.prevent="copy(selectedProjects.map(p=>p.gitlab_path).join('\n'), '已复制 '+selectedProjects.length+' 个工程路径')">复制路径</button>
+          </div>
+          <div class="chips">
+            <span class="selchip" v-for="p in selectedProjects" :key="p.id" :title="p.gitlab_path">{{ p.name }}<i @click="tm.ids = tm.ids.filter(x=>x!==p.id)">✕</i></span>
+          </div>
+        </div>
+        <div class="pick">
+          <template v-for="grp in groupedProjects" :key="grp.label">
+            <h5>{{ grp.label }}</h5>
+            <label v-for="p in grp.items" :key="p.id"><input type="checkbox" :value="p.id" v-model="tm.ids"> {{ p.name }}</label>
+          </template>
+        </div>
+      </div>
+      <div class="ft"><button class="btn" @click="tm.open=false">取消</button><button class="btn pri" @click="saveTask">保存</button></div>
+    </div>
+  </div>
+
+  <!-- ===================== 弹窗：发布 ===================== -->
+  <div class="mask" v-if="pm.open" @mousedown.self="pm.open=false">
+    <div class="modal" style="max-width:640px">
+      <div class="hd">{{ pm.mode==='all' ? '合并并发布' : '发布 Jenkins' }} <span class="hint" style="margin-left:8px">→ {{ pm.g.label }}（{{ pm.g.jenkins_env }}）</span></div>
+      <div class="bd">
+        <div class="hint" v-if="pm.loading">正在检查哪些工程有新提交…</div>
+        <template v-else>
+          <div class="alert err" v-if="task.sqls.length && !pm.g.sql_done" style="margin:0 0 10px">这个需求有 {{ task.sqls.length }} 条 SQL，「{{ pm.g.label }}」还没标记已刷。发布后别忘了刷。</div>
+          <div class="hint" style="margin-bottom:10px" v-if="pm.mode==='all'">
+            有新提交的工程会把 <code>{{ task.source_branch }}</code> 合并到 <code>{{ pm.g.target_branch }}</code>（{{ pm.g.auto_merge ? '自动合并' : '只建 MR，等待手动合并' }}），合并后 5 秒发布，不等 CI。<br>
+            没有新提交的默认不发布。如果它依赖的工程更新了，在下面勾上，它会等依赖合并后再发布。
+          </div>
+          <div class="row" style="margin-bottom:10px;gap:8px" v-if="pm.mode==='all'">
+            <span class="hint">MR 指派人</span><b>{{ pm.g.assignee_name || '未指定' }}</b>
+            <div class="grow"></div>
+            <label class="row check" title="不勾选：按「合并顺序」里的顺序块，一块合并并通过 CI 后再下一块"><input type="checkbox" v-model="pm.flat"> 所有工程一次全部创建并合并</label>
+          </div>
+          <div class="hint" style="margin-bottom:10px" v-else>勾选要发布的工程，它们会同时发布，不互相等待。</div>
+          <label class="row check" style="margin-bottom:6px" v-if="pm.rows.some(r=>!r.locked)">
+            <input type="checkbox" :checked="pm.rows.filter(r=>!r.locked).every(r=>pm.ids.includes(r.project_id))" @change="togglePubAll($event.target.checked)">
+            {{ pm.mode==='all' ? '全选没有新提交的工程' : '全选' }}
+          </label>
+          <div class="pick pubpick">
+            <label v-for="r in pm.rows" :key="r.project_id" :class="{locked: r.locked}">
+              <input type="checkbox" :checked="r.locked ? r.ok : pm.ids.includes(r.project_id)" :disabled="r.locked" @change="togglePub(r.project_id,$event.target.checked)">
+              <span class="grow">{{ r.name }}</span>
+              <span class="tag">{{ r.type_label }}</span>
+              <span class="badge" :class="r.cls">{{ r.note }}</span>
+            </label>
+          </div>
+        </template>
+      </div>
+      <div class="ft">
+        <span class="hint" v-if="!pm.loading">共发布 {{ pubTotal }} 个工程</span><div class="grow"></div>
+        <button class="btn" @click="pm.open=false">取消</button>
+        <button class="btn pri" :disabled="pm.loading || !pubTotal" @click="confirmPublish">{{ pm.mode==='all' ? '合并并发布' : '发布' }}</button>
+      </div>
+    </div>
+  </div>
+  <!-- ===================== 弹窗：粘贴 SQL ===================== -->
+  <div class="mask" v-if="sp.open" @mousedown.self="sp.open=false">
+    <div class="modal" style="max-width:640px">
+      <div class="hd">粘贴 SQL</div>
+      <div class="bd">
+        <div class="hint" style="margin-bottom:8px">把文档里的内容整段粘贴进来，只会提取表结构、INSERT、UPDATE 语句，会替换现有的 SQL。</div>
+        <textarea v-model="sp.text" rows="14" style="width:100%;font-family:Consolas,monospace" placeholder="CREATE TABLE ...;&#10;INSERT INTO ...;"></textarea>
+      </div>
+      <div class="ft"><div class="grow"></div><button class="btn" @click="sp.open=false">取消</button><button class="btn pri" @click="pasteSql" :disabled="!sp.text.trim()">提取</button></div>
+    </div>
+  </div>
+  <!-- ===================== 弹窗：发布目标 ===================== -->
+  <!-- ===================== 弹窗：选择要添加的发布目标 ===================== -->
+  <div class="mask" v-if="am" @mousedown.self="am=false" @keydown.esc="am=false">
+    <div class="modal" style="max-width:460px">
+      <div class="hd">添加发布目标</div>
+      <div class="bd">
+        <div class="addlist">
+          <button class="addopt" v-for="e in envs" :key="e.id" @click="am=false; addTarget(e)">
+            <b>{{ e.label }}</b><span class="hint">合并到 {{ e.preview }} · 发布 {{ e.jenkins_env }}</span>
+          </button>
+          <button class="addopt" @click="am=false; addTarget(null)"><b>自定义</b><span class="hint">自己填目标分支和 Jenkins 环境</span></button>
+        </div>
+        <div class="hint" style="margin-top:12px">每个目标独立记录合并和发布状态。环境在「设置」里维护。</div>
+      </div>
+      <div class="ft"><button class="btn" @click="am=false">取消</button></div>
+    </div>
+  </div>
+  <div class="mask" v-if="gm.open" @mousedown.self="gm.open=false">
+    <div class="modal" style="max-width:520px">
+      <div class="hd">{{ gm.id ? '修改发布目标' : '添加发布目标' }}</div>
+      <div class="bd">
+        <label class="f"><span>名称</span><input v-model="gm.label"></label>
+        <div class="row">
+          <label class="f grow"><span>合并到分支</span><input v-model="gm.target_branch"></label>
+          <label class="f grow"><span>发布到 Jenkins 环境</span><input v-model="gm.jenkins_env"></label>
+        </div>
+        <label class="row check" style="margin-bottom:12px"><input type="checkbox" v-model="gm.auto_merge"> 创建 MR 后自动合并 <span class="hint">（没有合并权限就取消勾选，并指派给有权限的人）</span></label>
+        <label class="f"><span>MR 指派人</span>
+          <div class="row">
+            <input v-model="gm.q" @keyup.enter="searchUsers" placeholder="输入姓名或账号，回车搜索" style="flex:1">
+            <button class="btn" @click="searchUsers">搜索</button>
+            <span class="tag pri" v-if="gm.assignee_id">{{ gm.assignee_name }} <a @click="gm.assignee_id=null;gm.assignee_name=''">✕</a></span>
+          </div>
+          <div class="sugg" v-if="gm.users.length"><div v-for="u in gm.users" :key="u.id" @click="gm.assignee_id=u.id;gm.assignee_name=u.name;gm.users=[]">{{ u.name }} <span class="hint">@{{ u.username }}</span></div></div>
+        </label>
+      </div>
+      <div class="ft"><button class="btn" @click="gm.open=false">取消</button><button class="btn pri" @click="saveTarget">保存</button></div>
+    </div>
+  </div>
+
+  <!-- ===================== 日志 ===================== -->
+  <div class="logs" v-if="lg.open">
+    <div class="lh"><b>日志</b><span class="hint">{{ lg.label }}</span><div class="grow"></div><button class="icon" @click="lg.open=false">✕</button></div>
+    <pre ref="logbox"><div v-for="l in lg.items" :key="l.id" :class="l.level">{{ l.ts.slice(11) }}  {{ l.msg }}</div></pre>
+  </div>
+
+  <div class="mask cf" v-if="cf.open" @mousedown.self="cfDone(false)" @keydown.esc="cfDone(false)" tabindex="-1">
+<div class="modal cfm" role="dialog" aria-modal="true">
+  <div class="hd"><span class="cf-ic" :class="{danger: cf.danger}">{{ cf.danger ? '!' : '?' }}</span>{{ cf.title }}</div>
+  <div class="bd">
+    <div class="cf-msg" v-if="cf.msg">{{ cf.msg }}</div>
+    <div class="cf-rows" v-if="cf.rows.length"><template v-for="x in cf.rows"><span>{{ x[0] }}</span><b>{{ x[1] }}</b></template></div>
+    <label class="cf-check" v-for="c in cf.checks"><input type="checkbox" v-model="c.value"><span><b>{{ c.label }}</b><small v-if="c.hint">{{ c.hint }}</small></span></label>
+    <div class="cf-note" v-for="t in cf.notes">{{ t }}</div>
+  </div>
+  <div class="ft"><button class="btn" @click="cfDone(false)">取消</button>
+    <button id="cf-ok" class="btn" :class="cf.danger ? 'danger solid' : 'pri'" @click="cfDone(true)">{{ cf.ok }}</button></div>
+</div></div>
+<div class="toast" :class="{err: toast.err}" v-if="toast.msg">{{ toast.msg }}</div>
+</div>
+<script src="/static/vue.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

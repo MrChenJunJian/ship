@@ -1,0 +1,567 @@
+const { createApp } = Vue;
+
+async function api(method, url, body) {
+  const r = await fetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await r.json(); } catch (e) { /* empty */ }
+  if (!r.ok) throw new Error((data && data.detail) || ('请求失败 ' + r.status));
+  return data;
+}
+
+const MERGE = {
+  todo: ['待合并', ''], checking: ['检查中', 'blue'], waiting_ci: ['等 MR 流水线', 'blue'],
+  waiting_dep: ['等依赖', 'amber'], waiting_merge: ['等待合并', 'amber'], merging: ['合并中', 'blue'], ci_running: ['目标分支 CI', 'blue'],
+  done: ['已合并', 'green'], nochange: ['无改动', ''], conflict: ['有冲突', 'red'], ci_failed: ['CI 失败', 'red'],
+  no_target: ['目标分支不存在', 'red'], no_source: ['无开发分支', ''], error: ['出错', 'red'], mr_closed: ['MR 已关闭', 'amber'],
+};
+const BUILD = {
+  todo: ['未发布', ''], queued: ['排队中', 'blue'], building: ['构建中', 'blue'], success: ['已发布', 'green'], failed: ['发布失败', 'red'], aborted: ['已取消', 'amber'],
+};
+const BAD = ['conflict', 'ci_failed', 'no_target', 'error'];
+
+createApp({
+  data() {
+    return {
+      view: 'tasks', tasks: [], total: 0, query: '', limit: 30, task: null, projects: [], envs: [], settings: null, showArchived: false,
+      testRes: {}, probeJob: '', probeRes: [], bulkText: '',
+      syncing: false, syncMsg: '', syncErrs: [], lastSync: 0,
+      newEnv: { label: '', target_branch: '', jenkins_env: '', auto_merge: true },
+      tm: { open: false, id: null, req_no: '', req_name: '', source_branch: '', design_url: '', ids: [], filter: '', scanning: false, scanMsg: '', scanErrs: [], parsing: false, parseMsg: '', parseWarn: [] },
+      curGid: null, sqlOpen: false, am: false,
+      sqlBusy: false, sqlStrip: localStorage.getItem('sqlStrip') === '1', sp: { open: false, text: '' },
+      gm: { open: false, id: null, label: '', target_branch: '', jenkins_env: '', auto_merge: true, assignee_id: null, assignee_name: '', q: '', users: [], env_id: null },
+      lg: { open: false, gid: null, label: '', items: [], last: 0 },
+      pm: { open: false, g: {}, mode: '', loading: false, rows: [], ids: [] },
+      blk: { list: [], sel: [], filter: '', drag: [], over: null },
+      cf: { open: false, title: '', msg: '', rows: [], notes: [], checks: [], ok: '确定', danger: false },
+      toast: { msg: '', err: false }, _toastT: null, timer: null,
+    };
+  },
+  computed: {
+    selectedProjects() {
+      const ids = new Set(this.tm.ids);
+      return this.projects.filter(p => ids.has(p.id))
+        .sort((a, b) => (a.rank - b.rank) || a.name.localeCompare(b.name));
+    },
+    sqlDbs() { return [...new Set(((this.task && this.task.sqls) || []).map(s => s.db).filter(Boolean))]; },
+    pubTotal() {
+      return this.pm.rows.filter(r => r.locked && r.ok).length + this.pm.ids.length;
+    },
+    pmap() { const m = {}; for (const p of this.projects) m[p.id] = p; return m; },
+    poolAll() {
+      const used = new Set(this.blk.list.flatMap(b => b.ids));
+      return this.projects.filter(p => !used.has(p.id));
+    },
+    pool() {
+      const f = this.blk.filter.trim().toLowerCase();
+      return this.poolAll.filter(p => !f || p.name.toLowerCase().includes(f));
+    },
+    poolGroups() {
+      const m = {};
+      for (const p of this.pool) {
+        const k = p.rank + '|' + p.type_label;
+        (m[k] = m[k] || { label: p.type_label, items: [] }).items.push(p);
+      }
+      return Object.keys(m).sort().map(k => m[k]);
+    },
+    groupedProjects() {
+      const f = this.tm.filter.trim().toLowerCase();
+      const m = {};
+      for (const p of this.projects) {
+        if (f && !p.name.toLowerCase().includes(f)) continue;
+        const k = p.rank + '|' + p.type_label;
+        (m[k] = m[k] || { label: p.type_label, items: [] }).items.push(p);
+      }
+      return Object.keys(m).sort().map(k => m[k]);
+    },
+  },
+  async mounted() {
+    await this.loadCommon();
+    await this.loadTasks();
+    this.timer = setInterval(() => this.tick(), 2000);
+    const m = location.hash.match(/^#task=(\d+)/);
+    if (m) this.openDetail(+m[1]);
+  },
+  methods: {
+    pct(a, b) { return b ? Math.round(a * 100 / b) : 0; },
+    // In-page confirm dialog (replaces window.confirm). ask('text' | {title, msg, rows, notes, ok, danger}) -> Promise<boolean>
+    ask(o) {
+      if (typeof o === 'string') o = { msg: o };
+      const danger = o.danger !== undefined ? o.danger : /^(删除|停止|取消|关闭)/.test(o.msg || '');
+      if (this._cfRes) this._cfRes(false);
+      this.cf = { open: true, title: o.title || (danger ? '请确认' : '提示'), msg: o.msg || '', rows: o.rows || [], notes: o.notes || [], checks: (o.checks || []).map(c => ({ ...c })),
+        ok: o.ok || (danger ? '确定' : '继续'), danger };
+      this.$nextTick(() => { const b = document.getElementById('cf-ok'); if (b) b.focus(); });
+      return new Promise(res => { this._cfRes = res; });
+    },
+    cfDone(v) { this.cf.open = false; const r = this._cfRes; this._cfRes = null; if (r) r(v); },
+    say(msg, err = false) {
+      this.toast = { msg, err };
+      clearTimeout(this._toastT);
+      this._toastT = setTimeout(() => (this.toast.msg = ''), err ? 5000 : 1800);
+    },
+    async call(method, url, body, okMsg) {
+      try {
+        const r = await api(method, url, body);
+        if (okMsg) this.say(okMsg);
+        return r;
+      } catch (e) { this.say(e.message, true); throw e; }
+    },
+    async loadCommon() {
+      [this.projects, this.envs] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/envs')]);
+    },
+    async loadTasks() {
+      const r = await api('GET', `/api/tasks?archived=${this.showArchived ? 1 : 0}&limit=${this.limit}&q=${encodeURIComponent(this.query.trim())}`);
+      this.tasks = Array.isArray(r) ? r : (r.items || []);
+      this.total = Array.isArray(r) ? r.length : (r.total || 0);
+    },
+    onSearch() {
+      clearTimeout(this._searchT);
+      this._searchT = setTimeout(() => { this.limit = 30; this.loadTasks(); }, 250);
+    },
+    clearSearch() { this.query = ''; this.limit = 30; this.loadTasks(); },
+    async loadMore() { this.limit += 30; await this.loadTasks(); },
+    async loadTask() { if (this.task) { this.task = await api('GET', '/api/tasks/' + this.task.id); this.pickTarget(); } },
+    // the environment tab: keep the current one; else the one used last time (remembered by name); else the first
+    pickTarget() {
+      const ts = (this.task && this.task.targets) || [];
+      if (!ts.length) { this.curGid = null; return; }
+      if (ts.some(t => t.id === this.curGid)) return;
+      const saved = localStorage.getItem('shipEnv');
+      this.curGid = (ts.find(t => t.label === saved) || ts[0]).id;
+    },
+    selTarget(g) { this.curGid = g.id; localStorage.setItem('shipEnv', g.label); },
+    shownTargets() { return ((this.task && this.task.targets) || []).filter(g => g.id === this.curGid); },
+    async tick() {
+      try {
+        if (this.view === 'task' && this.task) {
+          await this.loadTask();
+          if (this.lg.open) await this.loadLogs();
+        } else if (this.view === 'tasks') await this.loadTasks();
+      } catch (e) { /* polling errors are silent */ }
+    },
+    async go(v) {
+      this.view = v; this.lg.open = false;
+      location.hash = '';
+      if (v === 'tasks') { await this.loadTasks(); this.task = null; }
+      if (v === 'blocks') {
+        await this.loadCommon();
+        const bs = await api('GET', '/api/blocks');
+        this.blk = { list: bs.map(b => ({ name: b.name, ids: b.project_ids })), sel: [], filter: '', drag: [], over: null };
+      }
+      if (v === 'settings') {
+        this.settings = await api('GET', '/api/settings'); this.testRes = {};
+        await this.loadCommon();
+      }
+    },
+    async openDetail(id) {
+      this.task = await api('GET', '/api/tasks/' + id);
+      this.curGid = null; this.sqlOpen = false; this.pickTarget();
+      await this.loadCommon();
+      this.view = 'task'; location.hash = '#task=' + id;
+    },
+
+    // ---------- merge blocks
+    pname(id) { return (this.pmap[id] || {}).name || ('#' + id); },
+    async saveBlocks() {
+      try {
+        await api('PUT', '/api/blocks', { blocks: this.blk.list.map(b => ({ name: b.name, project_ids: b.ids })) });
+        this.say('已保存');
+      } catch (e) { this.say(e.message, true); }
+    },
+    addBlock() { this.blk.list.push({ name: '顺序块 ' + (this.blk.list.length + 1), ids: [] }); this.saveBlocks(); },
+    async delBlock(i) {
+      const b = this.blk.list[i];
+      if (b.ids.length && !(await this.ask(`删除「${b.name}」？里面的 ${b.ids.length} 个工程会回到「立即合并」。`))) return;
+      this.blk.list.splice(i, 1); this.saveBlocks();
+    },
+    moveBlock(i, d) { const l = this.blk.list; [l[i], l[i + d]] = [l[i + d], l[i]]; this.saveBlocks(); },
+    toggleSel(id) { const s = this.blk.sel; this.blk.sel = s.includes(id) ? s.filter(x => x !== id) : [...s, id]; },
+    moveTo(i, ids) {
+      for (const b of this.blk.list) b.ids = b.ids.filter(x => !ids.includes(x));
+      if (i !== null) this.blk.list[i].ids.push(...ids);
+      this.blk.sel = this.blk.sel.filter(x => !ids.includes(x));
+      this.saveBlocks();
+    },
+    dragStart(id, ev) {
+      this.blk.drag = this.blk.sel.includes(id) ? [...this.blk.sel] : [id];
+      ev.dataTransfer.setData('text/plain', String(id)); ev.dataTransfer.effectAllowed = 'move';
+    },
+    dropOn(i) { const ids = this.blk.drag; this.blk.over = null; this.blk.drag = []; if (ids.length) this.moveTo(i, ids); },
+
+    // ---------- group sync
+    async syncGroups() {
+      this.syncing = true; this.syncMsg = ''; this.syncErrs = [];
+      try {
+        await api('PUT', '/api/settings', this.settings);
+        const r = await api('POST', '/api/projects/sync_groups');
+        this.syncMsg = `分组里共 ${r.found} 个工程，新增 ${r.added} 个，已有 ${r.skipped} 个。`;
+        this.syncErrs = r.errors;
+        await this.loadCommon();
+      } catch (e) { this.say(e.message, true); }
+      this.syncing = false;
+    },
+    async autoSync() {
+      // quietly pull new projects of the configured groups (at most every 10 minutes)
+      if (Date.now() - this.lastSync < 600000) return;
+      this.lastSync = Date.now();
+      try {
+        const r = await api('POST', '/api/projects/sync_groups');
+        if (r.added) { await this.loadCommon(); this.say(`从分组同步了 ${r.added} 个新工程`); }
+      } catch (e) { /* not configured, or GitLab unreachable: ignore */ }
+    },
+
+    // ---------- task
+    openTask(t) {
+      if (!t) this.autoSync();
+      this.tm = t
+        ? { open: true, id: t.id, req_no: t.req_no, req_name: t.req_name, source_branch: t.source_branch, design_url: t.design_url || '', ids: [...t.project_ids], filter: '', scanning: false, scanMsg: '', scanErrs: [], parsing: false, parseMsg: '', parseWarn: [] }
+        : { open: true, id: null, req_no: '', req_name: '', source_branch: '', design_url: '', ids: [], filter: '', scanning: false, scanMsg: '', scanErrs: [], parsing: false, parseMsg: '', parseWarn: [] };
+    },
+    autoParse() { if (!this.tm.id && !this.tm.req_name.trim() && !this.tm.source_branch.trim() && !this.tm.ids.length && this.tm.design_url.trim()) this.parseDoc(); },
+    async parseDoc() {
+      const url = this.tm.design_url.trim();
+      if (!url) return this.say('先填设计文档的页面 ID', true);
+      this.tm.parsing = true; this.tm.parseMsg = ''; this.tm.parseWarn = [];
+      try {
+        const r = await api('POST', '/api/parse_design', { url });
+        if (r.req_no) this.tm.req_no = r.req_no;
+        if (r.req_name) this.tm.req_name = r.req_name;
+        if (r.branch) this.tm.source_branch = r.branch;
+        if (r.project_ids.length) this.tm.ids = r.project_ids;
+        const w = [];
+        if (!r.has_section) w.push('文档里没找到「涉及工程」，只识别了标题');
+        else {
+          if (!r.branch) w.push('「涉及工程」里没找到开发分支，请手填');
+          if (r.branches.length > 1) w.push('找到多个分支：' + r.branches.join('、') + '，用了第一个');
+          if (!r.matched.length) w.push('「涉及工程」里没有对上工程清单的工程');
+          if ((r.no_branch || []).length) w.push(`${r.no_branch.length} 个工程没有开发分支（${r.no_branch.join('、')}），已勾选。发布时它们不合并，只重新发布`);
+          if (r.unmatched.length) w.push('不在工程清单里，没勾：' + r.unmatched.join('、'));
+        }
+        this.tm.parseWarn = w;
+        this.tm.parseMsg = `已读取「${r.title}」：编号 ${r.req_no || '无'}，分支 ${r.branch || '无'}，勾选 ${r.matched.length} 个工程。`;
+      } catch (e) { this.say(e.message, true); }
+      this.tm.parsing = false;
+    },
+    autoScan() { if (!this.tm.id && !this.tm.ids.length && this.tm.source_branch.trim()) this.scan(); },
+    async scan() {
+      const br = this.tm.source_branch.trim();
+      if (!br) return this.say('先填开发分支', true);
+      if (!this.projects.length) return this.say('还没有工程，请先到「设置」里添加', true);
+      this.tm.scanning = true; this.tm.scanMsg = ''; this.tm.scanErrs = [];
+      try {
+        const r = await api('POST', '/api/scan_branch', { branch: br });
+        const hit = r.results.filter(x => x.exists && x.changed);
+        const same = r.results.filter(x => x.exists && !x.changed);
+        this.tm.ids = hit.map(x => x.id);
+        this.tm.scanErrs = r.results.filter(x => x.error).map(x => x.name + '：' + x.error);
+        this.tm.scanMsg = `在 ${r.results.length} 个工程里找到 ${hit.length} 个有这个分支且有新提交，已勾选。`
+          + (same.length ? `另有 ${same.length} 个有分支但没有新提交，没勾：${same.map(x => x.name).join('、')}。` : '');
+        if (!hit.length && !same.length && !this.tm.scanErrs.length) this.tm.scanMsg = '没有工程有这个分支，检查分支名。';
+      } catch (e) { this.say(e.message, true); }
+      this.tm.scanning = false;
+    },
+    async saveTask() {
+      const b = { req_no: this.tm.req_no, req_name: this.tm.req_name, source_branch: this.tm.source_branch, project_ids: this.tm.ids, design_url: this.tm.design_url };
+      if (!b.source_branch.trim()) return this.say('请填开发分支', true);
+      const url = this.tm.design_url.trim();
+      const urlChanged = url && (!this.tm.id || url !== (this.task.design_url || ''));
+      let id = this.tm.id;
+      if (id) await this.call('PUT', '/api/tasks/' + id, b);
+      else id = (await this.call('POST', '/api/tasks', b)).id;
+      this.tm.open = false;
+      await this.openDetail(id);
+      if (urlChanged) await this.fetchSql();   // read the SQL out of the design document right away
+    },
+    // ---------- SQL of the design document
+    sqlPending(t) { return !(t.targets || []).length || t.targets.some(g => !g.sql_done); },
+    sqlN(kind) { return this.task.sqls.filter(s => s.kind === kind).length; },
+    saveSqlStrip() { localStorage.setItem('sqlStrip', this.sqlStrip ? '1' : '0'); },
+    sqlText(s) { return this.sqlStrip ? s.plain : s.sql; },
+    async fetchSql() {
+      if (!this.task.design_url) return this.say('先在「编辑任务」里填设计文档页面 ID', true);
+      this.sqlBusy = true;
+      try {
+        const r = await api('POST', `/api/tasks/${this.task.id}/sql/fetch`, {});
+        await this.loadTask();
+        this.sqlResult(r);
+      } catch (e) { this.say(e.message, true); }
+      this.sqlBusy = false;
+    },
+    sqlResult(r) {
+      if (!r.count) this.say('读取成功，但没有找到表结构、INSERT、UPDATE 语句', true);
+      else this.say(`找到 ${r.count} 条 SQL（表结构 ${r.ddl}，数据 ${r.dml}）` + (r.changed ? '。内容变了，各环境已改回「SQL 未刷」' : ''));
+    },
+    async pasteSql() {
+      try {
+        const r = await api('POST', `/api/tasks/${this.task.id}/sql/paste`, { text: this.sp.text });
+        this.sp.open = false; await this.loadTask(); this.sqlResult(r);
+      } catch (e) { this.say(e.message, true); }
+    },
+    async clearSql() {
+      if (!(await this.ask('清空这个任务的 SQL？'))) return;
+      await this.call('DELETE', `/api/tasks/${this.task.id}/sql`); await this.loadTask();
+    },
+    async delSql(s) { await this.call('DELETE', `/api/tasks/${this.task.id}/sql/${s.id}`); await this.loadTask(); },
+    copySql(kind) {
+      const picked = this.task.sqls.filter(s => (kind === 'all' || s.kind === kind) && this.sqlText(s));
+      const parts = [];
+      let db = null;
+      for (const s of picked) {   // a "-- 库：xxx" line wherever the database changes, so each statement is run in the right one
+        if (s.db && s.db !== db) parts.push(`-- 库：${s.db}`);
+        db = s.db || db;
+        parts.push(this.sqlText(s) + '\n');
+      }
+      this.copy(parts.join('\n').trim(), `已复制 ${picked.length} 条 SQL` + (this.sqlStrip ? '（已去掉 COMMENT）' : ''));
+    },
+    copyOne(s) { this.copy(this.sqlText(s), '已复制 ' + s.label); },
+    async toggleSqlDone(g) {
+      await this.call('PUT', `/api/targets/${g.id}/sql_done`, { done: !g.sql_done });
+      await this.loadTask();
+    },
+    async removeTask(t) {
+      if (!(await this.ask('删除任务「' + (t.req_name || t.req_no) + '」？只删除这里的记录，不会动 GitLab 和 Jenkins。'))) return;
+      await this.call('DELETE', '/api/tasks/' + t.id); await this.go('tasks');
+    },
+    async archive(t) { await this.call('POST', `/api/tasks/${t.id}/archive?archived=${t.archived ? 0 : 1}`); await this.go('tasks'); },
+
+    // ---------- target
+    addTarget(e) {
+      this.gm = e
+        ? { open: true, id: null, env_id: e.id, label: e.label, target_branch: e.preview, jenkins_env: e.jenkins_env, auto_merge: !!e.auto_merge, assignee_id: null, assignee_name: '', q: '', users: [] }
+        : { open: true, id: null, env_id: null, label: '', target_branch: '', jenkins_env: '', auto_merge: true, assignee_id: null, assignee_name: '', q: '', users: [] };
+    },
+    editTarget(g) {
+      this.gm = { open: true, id: g.id, env_id: null, label: g.label, target_branch: g.target_branch, jenkins_env: g.jenkins_env, auto_merge: !!g.auto_merge, assignee_id: g.assignee_id, assignee_name: g.assignee_name, q: '', users: [] };
+    },
+    async searchUsers() {
+      if (!this.gm.q.trim()) return;
+      try { this.gm.users = await api('GET', '/api/gitlab/users?search=' + encodeURIComponent(this.gm.q)); if (!this.gm.users.length) this.say('没有找到用户'); }
+      catch (e) { this.say(e.message, true); }
+    },
+    async saveTarget() {
+      const g = this.gm;
+      const b = { env_id: g.env_id, label: g.label, target_branch: g.target_branch, jenkins_env: g.jenkins_env, auto_merge: g.auto_merge, assignee_id: g.assignee_id, assignee_name: g.assignee_name };
+      if (!b.target_branch.trim() || !b.jenkins_env.trim()) return this.say('目标分支和发布环境必填', true);
+      const before = new Set(this.task.targets.map(t => t.id));
+      if (g.id) await this.call('PUT', '/api/targets/' + g.id, b);
+      else await this.call('POST', `/api/tasks/${this.task.id}/targets`, b);
+      g.open = false; await this.loadTask();
+      const added = this.task.targets.find(t => !before.has(t.id));
+      if (added) this.selTarget(added);
+    },
+    async removeTarget(g) {
+      if (!(await this.ask('删除发布目标「' + g.label + '」及其状态记录？'))) return;
+      await this.call('DELETE', '/api/targets/' + g.id); await this.loadTask();
+    },
+
+    // ---------- rows
+    async setEnabled(g, r, v) { r.enabled = v ? 1 : 0; await this.call('PUT', `/api/targets/${g.id}/projects/${r.project_id}`, { enabled: v }); },
+    async toggleAll(g, v) { for (const r of g.rows) await this.setEnabled(g, r, v); },
+    async move(g, i, d) {
+      const ids = g.rows.map(r => r.project_id);
+      [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
+      await this.call('PUT', `/api/tasks/${this.task.id}/order`, { project_ids: ids });
+      await this.loadTask();
+    },
+    async resetRow(g, r) { await this.call('POST', `/api/targets/${g.id}/projects/${r.project_id}/reset`); await this.loadTask(); },
+    async createBranch(g, r) {
+      if (!(await this.ask(`在 ${r.name} 上从默认分支创建 ${g.target_branch}？`))) return;
+      const res = await this.call('POST', `/api/targets/${g.id}/create_branch`, { project_id: r.project_id }, '已创建');
+      if (res) await this.loadTask();
+    },
+    missing(g) { return g.rows.filter(r => r.enabled && r.merge_state === 'no_target'); },
+    artifacts(g) { return g.rows.filter(r => r.artifact).map(r => r.artifact).join('\n'); },
+
+    // ---------- run
+    async preflight(g) {
+      this.say('预检中…');
+      await this.call('POST', `/api/targets/${g.id}/preflight`);
+      await this.loadTask();
+      const m = this.missing(this.task.targets.find(x => x.id === g.id));
+      this.say(m.length ? `${m.length} 个工程缺目标分支` : '预检完成', !!m.length);
+    },
+    async start(g, mode) {
+      const on = g.rows.filter(r => r.enabled).length;
+      if (!on) return this.say('没有勾选任何工程', true);
+      const rows = [['工程数', on + ' 个'], ['目标分支', g.target_branch], ['发布环境', g.jenkins_env]];
+      let flat = false;
+      if (mode === 'deploy') {
+        if (!(await this.ask({ title: '发布到 Jenkins', rows, notes: ['按勾选的工程发布，不等 CI。'], ok: '发布' }))) return;
+      } else {
+        const notes = ['没有新提交的工程会自动跳过。'];
+        if (mode === 'all') notes.push('每个工程合并后 5 秒发布，不等 CI。');
+        const r2 = [['工程数', on + ' 个'], ['开发分支', this.task.source_branch], ['目标分支', g.target_branch],
+          ['MR 指派人', g.assignee_name || '未指定'], ['合并方式', g.auto_merge ? '自动合并' : '只建 MR，等待手动合并']];
+        if (mode === 'all') r2.push(['发布环境', g.jenkins_env]);
+        const checks = [{ key: 'flat', label: '所有工程一次全部创建并合并', hint: '不勾选：按「合并顺序」里的顺序块，一块合并并通过 CI 后再下一块；没放进块的立即合并。', value: false }];
+        if (!(await this.ask({ title: mode === 'all' ? '合并并发布' : '创建 MR 并合并', rows: r2, notes, checks, ok: mode === 'all' ? '合并并发布' : '开始合并' }))) return;
+        flat = !!this.cf.checks[0].value;
+      }
+      await this.call('POST', `/api/targets/${g.id}/run`, { mode, all_at_once: flat });
+      this.say('已开始，进度看每一行的状态');
+      await this.loadTask();
+    },
+    async openPublish(g, mode) {
+      if (!g.rows.some(r => r.enabled)) return this.say('没有勾选任何工程', true);
+      this.pm = { open: true, g, mode, loading: mode === 'all', rows: [], ids: [], flat: false };
+      try {
+        let rows = g.rows;
+        if (mode === 'all') {
+          await api('POST', `/api/targets/${g.id}/preflight`);   // find out who really has new commits
+          await this.loadTask();
+          this.pm.g = this.task.targets.find(x => x.id === g.id) || g;
+          rows = this.pm.g.rows;
+        }
+        const list = rows.filter(r => r.enabled).map(r => {
+          if (r.no_deploy) return { ...r, locked: true, ok: false, note: '依赖工程，只合并不发布', cls: '' };
+          const locked = mode === 'all' && !['nochange', 'no_source'].includes(r.merge_state);
+          let note, cls = '', ok = true;
+          if (mode === 'all') {
+            if (r.merge_state === 'todo') note = '有新提交，合并后发布';
+            else if (r.merge_state === 'no_source') note = r.needs_deploy ? '上次合并后还没发布' : '没有开发分支，依赖更新了就勾上';
+            else if (r.merge_state === 'nochange') note = r.needs_deploy ? '上次合并后还没发布' : '没有新提交';
+            else { note = this.mergeBadge(r.merge_state).t + '：' + (r.merge_msg || ''); cls = 'red'; ok = false; }
+          } else note = r.needs_deploy ? '合并后还没发布' : r.build_state === 'success' ? '已发布过' : '还没发布';
+          if (r.needs_deploy && !locked) cls = 'amber';
+          return { ...r, locked, ok, note, cls };
+        });
+        this.pm.rows = list;
+        this.pm.ids = list.filter(r => !r.locked && r.needs_deploy).map(r => r.project_id);
+        this.pm.loading = false;
+      } catch (e) { this.pm.open = false; this.say(e.message, true); }
+    },
+    togglePub(id, on) { this.pm.ids = on ? [...new Set([...this.pm.ids, id])] : this.pm.ids.filter(x => x !== id); },
+    togglePubAll(on) { this.pm.ids = on ? this.pm.rows.filter(r => !r.locked).map(r => r.project_id) : []; },
+    async confirmPublish() {
+      const { g, mode, ids } = this.pm;
+      const body = mode === 'all' ? { mode: 'all', extra_deploy: ids, all_at_once: !!this.pm.flat } : { mode: 'deploy', project_ids: ids };
+      this.pm.open = false;
+      await this.call('POST', `/api/targets/${g.id}/run`, body);
+      this.say('已开始，进度看每一行的状态');
+      await this.loadTask();
+    },
+    // an MR that may still be open (merge waiting, conflict, CI failed, run stopped halfway)
+    canClose(r) {
+      return !!r.mr_iid && (['waiting_ci', 'waiting_merge', 'merging', 'conflict', 'ci_failed', 'error', 'checking'].includes(r.merge_state)
+        || (r.merge_state === 'todo' && r.merge_msg === '已停止'));
+    },
+    // merged, but the run is still waiting for the target-branch CI: it can be deployed without waiting
+    canDeployNow(g, r) {
+      return g.running && !g.auto_deploy && r.enabled && !r.no_deploy && ['ci_running', 'done'].includes(r.merge_state) && !['queued', 'building'].includes(r.build_state);
+    },
+    deployable(g) { return g.rows.filter(r => this.canDeployNow(g, r)); },
+    async deployMerged(g) {
+      const l = this.deployable(g);
+      if (!(await this.ask({ title: '现在发布', msg: `不等 CI，把已合并的 ${l.length} 个工程发布到 ${g.jenkins_env}（分支 ${g.target_branch}）？\n${l.map(r => r.name).join('、')}`, ok: '现在发布' }))) return;
+      await this.call('POST', `/api/targets/${g.id}/run`, { mode: 'deploy', project_ids: l.map(r => r.project_id) });
+      this.say('已开始发布');
+      await this.loadTask();
+    },
+    openMrs(g) { return g.rows.filter(r => r.enabled && this.canClose(r)); },
+    closeReport(res) {
+      const parts = [];
+      if (res.closed.length) parts.push(`已关闭 ${res.closed.length} 个 MR`);
+      if (res.merged.length) parts.push(`${res.merged.join('、')} 已经合并，不能关闭`);
+      if (res.errors.length) parts.push('失败：' + res.errors.join('；'));
+      this.say(parts.join('；') || '没有需要关闭的 MR', !!res.errors.length);
+    },
+    async closeMr(g, r) {
+      if (!(await this.ask({ title: '关闭 MR', msg: `关闭「${r.name}」的 MR !${r.mr_iid}？\nMR 只是关闭，不会合并，代码不受影响。之后再点「合并」会重新创建。`, danger: true, ok: '关闭 MR' }))) return;
+      this.closeReport(await this.call('POST', `/api/targets/${g.id}/projects/${r.project_id}/close_mr`));
+      await this.loadTask();
+    },
+    async closeAll(g) {
+      const l = this.openMrs(g);
+      const run = g.running ? '\n正在运行的合并会停止创建新的 MR；已经在发布的工程不受影响。' : '';
+      if (!(await this.ask({ title: '一键关闭 MR', msg: `关闭「${g.label}」下 ${l.length} 个还没合并的 MR？\nMR 只是关闭，不会合并，代码不受影响。之后再点合并会重新创建。` + run, danger: true, ok: '全部关闭' }))) return;
+      this.closeReport(await this.call('POST', `/api/targets/${g.id}/close_mrs`));
+      await this.loadTask();
+    },
+    async runRow(g, r, mode) {
+      await this.call('POST', `/api/targets/${g.id}/run`, { mode, project_ids: [r.project_id] });
+      if (g.running) this.say('已开始发布');
+      await this.loadTask();
+    },
+    async stop(g) {
+      const busy = g.rows.filter(r => ['building', 'queued'].includes(r.build_state)).length;
+      const msg = `停止「${g.label}」？这会停止这个目标下所有勾选的工程（不影响其他目标）。\n已经合并的 MR 不会撤回。`
+        + (busy ? `\n\nJenkins 里有 ${busy} 个工程在构建或排队，会一并取消。` : '');
+      if (!(await this.ask(msg))) return;
+      const r = await this.call('POST', `/api/targets/${g.id}/stop?abort_jenkins=1`, null);
+      if (r.errors && r.errors.length) this.say('已停止助手，但 Jenkins 构建没取消成功：' + r.errors[0], true);
+      else this.say(r.aborted ? `已停止，并取消了 ${r.aborted} 个 Jenkins 构建` : '已停止');
+      await this.loadTask();
+    },
+    async cancelBuild(g, r) {
+      if (!(await this.ask(`取消「${r.name}」在 Jenkins 的构建？这次发布会随之中止。`))) return;
+      const res = await this.call('POST', `/api/targets/${g.id}/projects/${r.project_id}/cancel_build`);
+      this.say(res.ok ? '已取消这个构建' : '没有可取消的构建', !res.ok);
+    },
+    async shutdown() {
+      if (!(await this.ask('关闭发布助手服务？正在运行的任务会停止。要再用时双击 start.bat。'))) return;
+      try { await api('POST', '/api/shutdown'); } catch (e) { /* server is gone */ }
+      document.body.innerHTML = '<div style="padding:80px;text-align:center;font:16px sans-serif">服务已关闭，可以关掉这个页面。</div>';
+    },
+
+    // ---------- badges
+    mergeBadge(s) { const m = MERGE[s] || [s, '']; return { t: m[0], c: m[1] }; },
+    buildBadge(s) { const m = BUILD[s] || [s, '']; return { t: m[0], c: m[1] }; },
+    ciBadge(s) { return s === 'success' ? 'green' : ['failed', 'canceled'].includes(s) ? 'red' : 'blue'; },
+    isBad(s) { return BAD.includes(s); },
+    runBadge(g) {
+      const m = { running: ['运行中', 'blue'], done: ['已完成', 'green'], failed: ['已中止', 'red'], stopped: ['已停止', 'amber'], idle: ['空闲', ''] };
+      const x = m[g.run_state] || ['', '']; return { t: x[0], c: x[1] };
+    },
+
+    // ---------- logs
+    async toggleLogs(g) {
+      if (this.lg.open && this.lg.gid === g.id) { this.lg.open = false; return; }
+      this.lg = { open: true, gid: g.id, label: g.label, items: [], last: 0 };
+      await this.loadLogs();
+    },
+    async loadLogs() {
+      const rows = await api('GET', `/api/targets/${this.lg.gid}/logs?after=${this.lg.last}`);
+      if (!rows.length) return;
+      this.lg.items.push(...rows); this.lg.last = rows[rows.length - 1].id;
+      this.$nextTick(() => { const b = this.$refs.logbox; if (b) b.scrollTop = b.scrollHeight; });
+    },
+
+    // ---------- clipboard
+    async copy(text, msg) {
+      try { await navigator.clipboard.writeText(text); }
+      catch (e) {
+        const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); ta.remove();
+      }
+      this.say(msg || '已复制');
+    },
+
+    // ---------- settings
+    async saveSettings() { await this.call('PUT', '/api/settings', this.settings, '已保存'); this.settings = await api('GET', '/api/settings'); },
+    async testConn() { await this.saveSettings(); this.say('测试中…'); this.testRes = await api('POST', '/api/settings/test'); },
+    async probe() { try { this.probeRes = await api('GET', '/api/jenkins/params?job=' + encodeURIComponent(this.probeJob)); if (!this.probeRes.length) this.say('这个 job 没有参数'); } catch (e) { this.say(e.message, true); } },
+    preview(t) {
+      const d = new Date(), p = n => String(n).padStart(2, '0');
+      return (t || '').replace('{date}', `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())}`).replace('{YYYY}', d.getFullYear()).replace('{MM}', p(d.getMonth() + 1)).replace('{DD}', p(d.getDate()));
+    },
+    async saveEnv(e) { await this.call('PUT', '/api/envs/' + e.id, { ...e, auto_merge: !!e.auto_merge }, '已保存'); },
+    async addEnv() {
+      const e = this.newEnv;
+      if (!e.label || !e.target_branch || !e.jenkins_env) return this.say('三项都要填', true);
+      await this.call('POST', '/api/envs', e); this.newEnv = { label: '', target_branch: '', jenkins_env: '', auto_merge: true }; await this.loadCommon();
+    },
+    async delEnv(e) { if (await this.ask('删除环境「' + e.label + '」？')) { await this.call('DELETE', '/api/envs/' + e.id); await this.loadCommon(); } },
+    async saveProject(p) { await this.call('PUT', '/api/projects/' + p.id, p, '已保存'); await this.loadCommon(); },
+    async delProject(p) { if (await this.ask('删除工程「' + p.name + '」？')) { try { await this.call('DELETE', '/api/projects/' + p.id); await this.loadCommon(); } catch (e) { /* shown */ } } },
+    async bulkAdd() {
+      const r = await this.call('POST', '/api/projects/bulk', { text: this.bulkText });
+      this.say(`新增 ${r.added} 个，跳过重复 ${r.skipped} 个`); this.bulkText = ''; await this.loadCommon();
+    },
+  },
+}).mount('#app');
+
