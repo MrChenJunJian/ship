@@ -101,7 +101,7 @@
         <span class="badge red" v-if="task.sqls.length">有 {{ task.sqls.length }} 条 SQL 要刷</span>
         <span class="hint" v-else-if="task.sql_fetched_at">没有找到表结构、INSERT、UPDATE 语句</span>
         <span class="hint" v-else>还没有读取设计文档</span>
-        <span class="hint" v-if="task.sql_fetched_at">来自「{{ task.sql_title }}」 · {{ task.sql_fetched_at.slice(5,16) }}</span>
+        <span class="hint src" v-if="task.sql_fetched_at" :title="'来自「' + task.sql_title + '」'">来自「{{ task.sql_title }}」 · {{ task.sql_fetched_at.slice(5,16) }}</span>
         <div class="grow"></div>
         <button class="btn sm pri" v-if="!sqlOpen && task.sqls.length" @click.stop="copySql('all')" title="复制全部 SQL">📋 复制全部</button>
         <button class="btn sm" v-if="sqlOpen" @click.stop="fetchSql" :disabled="sqlBusy" :title="task.design_url ? '' : '先在「编辑任务」里填设计文档页面 ID'">{{ sqlBusy ? '读取中…' : '🔄 从 Confluence 读取' }}</button>
@@ -298,17 +298,15 @@
   <main class="wrap narrow" v-if="view==='settings' && settings">
     <div class="bar"><div><h2>设置</h2><div class="sub">保存在本机，Token 不会显示出来</div></div><div class="grow"></div>
       <button class="btn danger" @click="shutdown" title="停止所有运行并关闭本服务">关闭服务</button>
-      <button class="btn" @click="testConn">测试连接</button>
       <button class="btn pri" @click="saveSettings">保存</button>
     </div>
-    <div class="alert" :class="v.ok ? 'ok' : 'err'" v-for="(v,k) in testRes" :key="k">{{ {gitlab:'GitLab', jenkins:'Jenkins', confluence:'Confluence'}[k] }}：{{ v.msg }}</div>
 
-    <div class="card"><div class="hd"><span class="ico">🦊</span><b>GitLab</b></div><div class="bd">
+    <div class="card"><div class="hd"><span class="ico">🦊</span><b>GitLab</b><div class="grow"></div><span class="tres" :class="testRes.gitlab.ok ? 'ok' : 'err'" v-if="testRes.gitlab" :title="testRes.gitlab.msg">{{ testRes.gitlab.ok ? '✓' : '✕' }} {{ testRes.gitlab.msg }}</span><button class="btn sm" :disabled="!!testBusy" @click="testConn('gitlab')">{{ testBusy==='gitlab' ? '测试中…' : '测试连接' }}</button></div><div class="bd">
       <label class="f"><span>地址</span><input v-model="settings.gitlab_url" placeholder="https://gitlab.example.com"></label>
       <label class="f"><span>Access Token（需要 api 权限）</span><input type="password" v-model="settings.gitlab_token" placeholder="glpat-..."></label>
     </div></div>
 
-    <div class="card"><div class="hd"><span class="ico">📘</span><b>Confluence</b><span class="hint">读取设计文档里的 SQL</span></div><div class="bd">
+    <div class="card"><div class="hd"><span class="ico">📘</span><b>Confluence</b><span class="hint">读取设计文档里的 SQL</span><div class="grow"></div><span class="tres" :class="testRes.confluence.ok ? 'ok' : 'err'" v-if="testRes.confluence" :title="testRes.confluence.msg">{{ testRes.confluence.ok ? '✓' : '✕' }} {{ testRes.confluence.msg }}</span><button class="btn sm" :disabled="!!testBusy" @click="testConn('confluence')">{{ testBusy==='confluence' ? '测试中…' : '测试连接' }}</button></div><div class="bd">
       <label class="f"><span>地址（Cloud 要带 /wiki，例如 https://xxx.atlassian.net/wiki；自建的填站点根地址）</span><input v-model="settings.confluence_url" placeholder="https://wiki.example.com"></label>
       <div class="row">
         <label class="f grow"><span>账号（自建用「个人访问令牌」时留空；Cloud 填邮箱）</span><input v-model="settings.confluence_user"></label>
@@ -316,7 +314,7 @@
       </div>
     </div></div>
 
-    <div class="card"><div class="hd"><span class="ico">🛠</span><b>Jenkins</b></div><div class="bd">
+    <div class="card"><div class="hd"><span class="ico">🛠</span><b>Jenkins</b><div class="grow"></div><span class="tres" :class="testRes.jenkins.ok ? 'ok' : 'err'" v-if="testRes.jenkins" :title="testRes.jenkins.msg">{{ testRes.jenkins.ok ? '✓' : '✕' }} {{ testRes.jenkins.msg }}</span><button class="btn sm" :disabled="!!testBusy" @click="testConn('jenkins')">{{ testBusy==='jenkins' ? '测试中…' : '测试连接' }}</button></div><div class="bd">
       <label class="f"><span>地址</span><input v-model="settings.jenkins_url" placeholder="https://jenkins.example.com"></label>
       <div class="row">
         <label class="f grow"><span>账号</span><input v-model="settings.jenkins_user"></label>

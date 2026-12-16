@@ -38,7 +38,7 @@ createApp({
       pm: { open: false, g: {}, mode: '', loading: false, rows: [], ids: [] },
       blk: { list: [], sel: [], filter: '', drag: [], over: null },
       cf: { open: false, title: '', msg: '', rows: [], notes: [], checks: [], ok: '确定', danger: false },
-      toast: { msg: '', err: false }, _toastT: null, timer: null,
+      toast: { msg: '', err: false }, testBusy: '', _toastT: null, timer: null,
     };
   },
   computed: {
@@ -293,7 +293,7 @@ createApp({
       this.sqlBusy = false;
     },
     sqlResult(r) {
-      if (!r.count) this.say('读取成功，但没有找到表结构、INSERT、UPDATE 语句', true);
+      if (!r.count) this.say('读取成功，但没有找到表结构、INSERT、UPDATE 语句，无需刷 SQL');
       else this.say(`找到 ${r.count} 条 SQL（表结构 ${r.ddl}，数据 ${r.dml}）` + (r.changed ? '。内容变了，各环境已改回「SQL 未刷」' : ''));
     },
     async pasteSql() {
@@ -543,7 +543,7 @@ createApp({
 
     // ---------- settings
     async saveSettings() { await this.call('PUT', '/api/settings', this.settings, '已保存'); this.settings = await api('GET', '/api/settings'); },
-    async testConn() { await this.saveSettings(); this.say('测试中…'); this.testRes = await api('POST', '/api/settings/test'); },
+    async testConn(only) { await this.saveSettings(); this.testBusy = only; const { [only]: _x, ...rest } = this.testRes || {}; this.testRes = rest; this.say('测试中…'); try { const r = await api('POST', '/api/settings/test?only=' + only); this.testRes = { ...this.testRes, ...r }; } catch (e) { this.say(e.message, true); } this.testBusy = ''; },
     async probe() { try { this.probeRes = await api('GET', '/api/jenkins/params?job=' + encodeURIComponent(this.probeJob)); if (!this.probeRes.length) this.say('这个 job 没有参数'); } catch (e) { this.say(e.message, true); } },
     preview(t) {
       const d = new Date(), p = n => String(n).padStart(2, '0');

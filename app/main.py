@@ -55,21 +55,28 @@ def put_settings(body: dict):
 
 
 @app.post("/api/settings/test")
-def test_settings():
+def test_settings(only: str = ""):
     out = {}
-    try:
+    want = lambda k: not only or only == k
+    if want("gitlab"):
+      try:
         out["gitlab"] = {"ok": True, "msg": "已连接，用户 " + GitLab().me().get("username", "")}
-    except (GitLabError, requests.RequestException) as e:
+      except (GitLabError, requests.RequestException) as e:
         out["gitlab"] = {"ok": False, "msg": str(e)}
-    try:
+    if want("jenkins"):
+      try:
         jk = Jenkins()
         r = jk.req("GET", f"{jk.base}/api/json", params={"tree": "mode"})
         out["jenkins"] = (
             {"ok": True, "msg": "已连接"} if r.ok else {"ok": False, "msg": f"Jenkins 返回 {r.status_code}，检查账号和 Token"}
         )
-    except (JenkinsError, requests.RequestException) as e:
+      except (JenkinsError, requests.RequestException) as e:
         out["jenkins"] = {"ok": False, "msg": str(e)}
-    if db.get_settings()["confluence_url"]:
+    if want("confluence"):
+      if not db.get_settings()["confluence_url"]:
+        if only:
+            out["confluence"] = {"ok": False, "msg": "还没填 Confluence 地址"}
+      else:
         try:
             out["confluence"] = {"ok": True, "msg": Confluence().test()}
         except (ConfluenceError, requests.RequestException) as e:
