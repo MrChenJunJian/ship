@@ -135,6 +135,10 @@
           </details>
         </div>
       </div>
+      <div class="bd sqlempty" v-if="sqlOpen && !task.sqls.length">
+        <template v-if="task.sql_fetched_at">读取成功，但没有找到表结构、INSERT、UPDATE 语句，无需刷 SQL。文档变了可以再点「从 Confluence 读取」。</template>
+        <template v-else>还没有读取过。点「从 Confluence 读取」，或点「粘贴 SQL」把文档里的 SQL 贴进来。</template>
+      </div>
       <div class="bd flush" v-if="sqlOpen && task.sql_skipped">
         <div class="alert">没有提取这些语句（只提取表结构、INSERT、UPDATE），需要的话请自己看文档：{{ task.sql_skipped.split('\n').join('；') }}</div>
       </div>

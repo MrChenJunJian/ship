@@ -230,8 +230,11 @@ td.waitfor{font-size:12.5px;color:var(--text)}
 /* SQL header: a long source title shortens with an ellipsis; the icon, badge and buttons never shrink */
 .sqlcard .hd{flex-wrap:nowrap;min-width:0}
 .sqlcard .hd > *{flex-shrink:0}
-.sqlcard .hd > .grow{display:none}
-.sqlcard .hd > .hint.src{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sqlcard .hd > .grow{flex:1 1 0;min-width:0}
+.sqlcard .hd > .hint.src{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* open state: the header gets a tint and the body shows an empty-state line, so opening is visible even with no SQL */
+.sqlcard:has(.sqlempty) > .hd{background:var(--pri-bg)}
+.sqlempty{color:var(--sub);font-size:13px;border-top:1px solid var(--line)}
 
 /* ---------- confirm dialog */
 .mask.cf{align-items:center;padding:16px;z-index:80}
