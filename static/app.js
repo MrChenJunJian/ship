@@ -38,10 +38,29 @@ createApp({
       pm: { open: false, g: {}, mode: '', loading: false, rows: [], ids: [] },
       blk: { list: [], sel: [], filter: '', drag: [], over: null, tid: null, custom: false, own: [] },
       cf: { open: false, title: '', msg: '', rows: [], notes: [], checks: [], ok: '确定', danger: false },
-      toast: { msg: '', err: false }, testBusy: '', _toastT: null, timer: null,
+      toast: { msg: '', err: false, k: 0 }, testBusy: '', _toastT: null, timer: null,
+      theme: localStorage.getItem('shipTheme') || 'auto', flt: 'all', motion: localStorage.getItem('shipMotion') !== 'off', loaded: false, showTop: false,
     };
   },
   computed: {
+    themeIcon() { return { auto: '🖥️', light: '☀️', dark: '🌙' }[this.theme]; },
+    themeLabel() { return { auto: '跟随系统', light: '浅色', dark: '深色' }[this.theme]; },
+    filterDefs() {
+      const run = t => t.targets.some(g => g.run_state === 'running');
+      const bad = t => t.targets.some(g => g.run_state === 'failed');
+      const sql = t => this.sqlPending(t);
+      return [
+        { k: 'all', t: '全部', n: this.tasks.length },
+        { k: 'run', t: '运行中', n: this.tasks.filter(run).length },
+        { k: 'bad', t: '失败', n: this.tasks.filter(bad).length },
+        { k: 'sql', t: 'SQL 未刷', n: this.tasks.filter(sql).length },
+      ];
+    },
+    shownTasks() {
+      const f = { all: () => true, run: t => t.targets.some(g => g.run_state === 'running'),
+        bad: t => t.targets.some(g => g.run_state === 'failed'), sql: t => this.sqlPending(t) }[this.flt];
+      return this.tasks.filter(f);
+    },
     selectedProjects() {
       const ids = new Set(this.tm.ids);
       return this.projects.filter(p => ids.has(p.id))
@@ -81,8 +100,12 @@ createApp({
     },
   },
   async mounted() {
+    this.applyTheme(); this.applyMotion();
+    window.addEventListener('keydown', this.onKey);
+    window.addEventListener('scroll', () => { this.showTop = window.scrollY > 500; }, { passive: true });
     await this.loadCommon();
     await this.loadTasks();
+    this.loaded = true;
     this.timer = setInterval(() => this.tick(), 2000);
     const m = location.hash.match(/^#task=(\d+)/);
     if (m) this.openDetail(+m[1]);
@@ -100,8 +123,37 @@ createApp({
       return new Promise(res => { this._cfRes = res; });
     },
     cfDone(v) { this.cf.open = false; const r = this._cfRes; this._cfRes = null; if (r) r(v); },
+    applyMotion() { document.documentElement.toggleAttribute('data-motion-off', !this.motion); },
+    toggleMotion() {
+      this.motion = !this.motion;
+      localStorage.setItem('shipMotion', this.motion ? 'on' : 'off');
+      this.applyMotion(); this.say('动画：' + (this.motion ? '已开启' : '已关闭'));
+    },
+    applyTheme() {
+      if (this.theme === 'auto') document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', this.theme);
+    },
+    cycleTheme() {
+      this.theme = { auto: 'light', light: 'dark', dark: 'auto' }[this.theme];
+      localStorage.setItem('shipTheme', this.theme);
+      this.applyTheme(); this.say('主题：' + this.themeLabel);
+    },
+    toTop() { window.scrollTo({ top: 0, behavior: 'smooth' }); },
+    // keyboard: "/" search, "n" new task, Esc closes the top-most dialog
+    onKey(e) {
+      if (e.key === 'Escape') {
+        if (this.cf.open) return this.cfDone(false);
+        for (const k of ['gm', 'sp', 'pm', 'tm']) if (this[k].open) return (this[k].open = false);
+        if (this.am) return (this.am = false);
+        return;
+      }
+      const el = e.target, typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el && el.isContentEditable);
+      if (typing || e.ctrlKey || e.metaKey || e.altKey || this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.am) return;
+      if (this.view === 'tasks' && e.key === '/') { e.preventDefault(); const q = document.getElementById('q'); if (q) q.focus(); }
+      else if (this.view === 'tasks' && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); this.openTask(); }
+    },
     say(msg, err = false) {
-      this.toast = { msg, err };
+      this.toast = { msg, err, k: this.toast.k + 1 };
       clearTimeout(this._toastT);
       this._toastT = setTimeout(() => (this.toast.msg = ''), err ? 5000 : 1800);
     },

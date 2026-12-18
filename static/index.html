@@ -19,6 +19,11 @@
       <a :class="{on: view==='blocks'}" @click="go('blocks')">🧱 合并顺序</a>
       <a :class="{on: view==='settings'}" @click="go('settings')">⚙️ 设置</a>
     </nav>
+    <div class="tools">
+      <span class="hint" v-if="view==='tasks'"><span class="kbd">/</span> 搜索 · <span class="kbd">N</span> 新建</span>
+      <button class="themebtn motionbtn" :class="{off: !motion}" @click="toggleMotion" :title="motion ? '动画：开（点击关闭）' : '动画：关（点击开启）'">✨</button>
+      <button class="themebtn" @click="cycleTheme" :title="'主题：' + themeLabel + '（点击切换）'">{{ themeIcon }}</button>
+    </div>
   </header>
 
   <!-- ===================== 任务列表 ===================== -->
@@ -26,25 +31,34 @@
     <div class="bar">
       <div><h2>发布任务</h2><div class="sub">一个任务 = 一个需求，可以发布到多个环境</div></div>
       <div class="grow"></div>
-      <div class="search"><span>🔍</span><input v-model="query" @input="onSearch" placeholder="搜索 需求编号 / 需求名称 / 开发分支"><a v-if="query" @click="clearSearch" title="清空">✕</a></div>
+      <div class="search"><span>🔍</span><input id="q" v-model="query" @input="onSearch" @keydown.esc="query ? clearSearch() : $event.target.blur()" placeholder="搜索 需求编号 / 需求名称 / 开发分支"><a v-if="query" @click="clearSearch" title="清空">✕</a></div>
       <label class="hint check"><input type="checkbox" v-model="showArchived" @change="limit=30;loadTasks()"> 显示已归档</label>
       <button class="btn pri" @click="openTask()">＋ 新建任务</button>
     </div>
 
-    <div class="blank" v-if="!tasks.length && query">
+    <div class="blank" v-if="loaded && !tasks.length && query">
       <div class="big">🔍</div>
       <div>没有找到「{{ query }}」</div>
       <div class="hint">可以搜需求编号、需求名称、开发分支的一部分，多个词用空格隔开</div>
     </div>
-    <div class="blank" v-else-if="!tasks.length">
+    <div class="blank" v-else-if="loaded && !tasks.length">
       <div class="big">🚀</div>
       <div>还没有任务</div>
       <div class="hint">先到「设置」填好 GitLab 和 Jenkins，再点右上角「新建任务」</div>
     </div>
     <div class="hint" style="margin-bottom:10px" v-if="query && tasks.length">找到 {{ total }} 个任务</div>
 
+    <div class="filters" v-if="tasks.length">
+      <button class="fpill" v-for="f in filterDefs" :key="f.k" :class="{on: flt===f.k}" @click="flt=f.k">{{ f.t }} <b>{{ f.n }}</b></button>
+    </div>
+    <div class="blank" v-if="tasks.length && !shownTasks.length">
+      <div class="big">🧭</div>
+      <div>这个筛选下没有任务</div>
+      <button class="btn sm" @click="flt='all'">看全部</button>
+    </div>
+    <div class="grid" v-if="!loaded"><div class="skel skelcard" v-for="n in 6" :key="n"></div></div>
     <div class="grid">
-      <div class="card tcard" v-for="t in tasks" :key="t.id" @click="openDetail(t.id)">
+      <div class="card tcard" v-for="t in shownTasks" :key="t.id" @click="openDetail(t.id)">
         <div class="bd">
           <div class="row" style="margin-bottom:8px">
             <span class="tag pri" v-if="t.req_no">{{ t.req_no }}</span>
@@ -555,7 +569,8 @@
   <div class="ft"><button class="btn" @click="cfDone(false)">取消</button>
     <button id="cf-ok" class="btn" :class="cf.danger ? 'danger solid' : 'pri'" @click="cfDone(true)">{{ cf.ok }}</button></div>
 </div></div>
-<div class="toast" :class="{err: toast.err}" v-if="toast.msg">{{ toast.msg }}</div>
+<div class="toast" :class="{err: toast.err}" v-if="toast.msg" :key="toast.k" role="status" aria-live="polite"><span class="ti">{{ toast.err ? '!' : '✓' }}</span>{{ toast.msg }}</div>
+  <button class="totop" v-if="showTop" @click="toTop" title="回到顶部">↑</button>
 </div>
 <script src="/static/vue.js"></script>
 <script src="/static/app.js"></script>
