@@ -39,10 +39,14 @@ createApp({
       blk: { list: [], sel: [], filter: '', drag: [], over: null, tid: null, custom: false, own: [] },
       cf: { open: false, title: '', msg: '', rows: [], notes: [], checks: [], ok: '确定', danger: false },
       toast: { msg: '', err: false, k: 0 }, testBusy: '', _toastT: null, timer: null,
+      menu: '', openMsg: {}, hidT: [], hidG: [], lgAuto: true, lgErr: false, showTok: false, prevRun: {}, _lastFocus: null,
       theme: localStorage.getItem('shipTheme') || 'auto', flt: 'all', motion: localStorage.getItem('shipMotion') !== 'off', loaded: false, showTop: false,
     };
   },
   computed: {
+    lgItemsLen() { return this.lgView.length; },
+    lgView() { return this.lgErr ? this.lg.items.filter(l => l.level === 'error') : this.lg.items; },
+    anyModal() { return !!(this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.am); },
     themeIcon() { return { auto: '🖥️', light: '☀️', dark: '🌙' }[this.theme]; },
     themeLabel() { return { auto: '跟随系统', light: '浅色', dark: '深色' }[this.theme]; },
     filterDefs() {
@@ -102,6 +106,17 @@ createApp({
   async mounted() {
     this.applyTheme(); this.applyMotion();
     window.addEventListener('keydown', this.onKey);
+    document.addEventListener('click', () => { this.menu = ''; });
+    this.$watch('anyModal', open => {
+      if (open) {
+        this._lastFocus = document.activeElement;
+        this.$nextTick(() => {
+          const m = document.querySelector('.mask .modal');
+          if (m && !m.contains(document.activeElement)) { const f = m.querySelector('input:not([type=checkbox]),textarea,select,button.pri,button'); if (f) f.focus(); }
+        });
+      } else if (this._lastFocus && document.contains(this._lastFocus)) { this._lastFocus.focus(); this._lastFocus = null; }
+    });
+    this.$watch('lgItemsLen', () => { if (this.lgAuto) this.$nextTick(() => { const b = this.$refs.logbox; if (b) b.scrollTop = b.scrollHeight; }); });
     window.addEventListener('scroll', () => { this.showTop = window.scrollY > 500; }, { passive: true });
     await this.loadCommon();
     await this.loadTasks();
@@ -147,16 +162,44 @@ createApp({
         if (this.am) return (this.am = false);
         return;
       }
+      if (e.key === 'Tab' && this.anyModal) {   // keep focus inside the open dialog
+        const m = [...document.querySelectorAll('.mask .modal')].pop();
+        const f = m ? [...m.querySelectorAll('input,textarea,select,button,a[href],[tabindex]')].filter(x => !x.disabled && x.offsetParent !== null && x.tabIndex >= 0) : [];
+        if (f.length) {
+          const first = f[0], last = f[f.length - 1];
+          if (e.shiftKey && (document.activeElement === first || !m.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && (document.activeElement === last || !m.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+        }
+        return;
+      }
       const el = e.target, typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el && el.isContentEditable);
       if (typing || e.ctrlKey || e.metaKey || e.altKey || this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.am) return;
       if (this.view === 'tasks' && e.key === '/') { e.preventDefault(); const q = document.getElementById('q'); if (q) q.focus(); }
       else if (this.view === 'tasks' && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); this.openTask(); }
     },
-    say(msg, err = false) {
-      this.toast = { msg, err, k: this.toast.k + 1 };
+    say(msg, err = false, act = null, ms = 0) {
+      const dur = ms || (err ? 5000 : 1800);
+      this.toast = { msg, err, k: this.toast.k + 1, act, dur };
       clearTimeout(this._toastT);
-      this._toastT = setTimeout(() => (this.toast.msg = ''), err ? 5000 : 1800);
+      this._toastT = setTimeout(() => (this.toast.msg = ''), dur);
     },
+    // do it "later": hide now, really do it after 5s unless the user taps undo
+    undoable(msg, hide, show, doIt) {
+      hide();
+      const t = setTimeout(async () => { try { await doIt(); } catch (e) { show(); } }, 5000);
+      this.say(msg, false, { t: '撤销', fn: () => { clearTimeout(t); show(); this.toast.msg = ''; } }, 5000);
+    },
+    toggleMenu(k) { this.menu = this.menu === k ? '' : k; },
+    toggleMsg(k) { this.openMsg = { ...this.openMsg, [k]: !this.openMsg[k] }; },
+    // a long failure text -> one short line; the full text and links open on click
+    brief(m) {
+      const s = (m || '').replace(/https?:\/\/[^\s)）]+/g, '').replace(/\bCI failed\b/i, 'CI 失败').replace(/\bpipeline\b/ig, '流水线')
+        .replace(/\s+/g, ' ').replace(/[\s:：,，;；]+$/, '').trim();
+      return s.length > 40 ? s.slice(0, 40) + '…' : s;
+    },
+    urls(m) { return (m || '').match(/https?:\/\/[^\s)）]+/g) || []; },
+    hasMore(m) { return this.brief(m) !== (m || '').trim(); },
+    async copyLogs() { await this.copy(this.lgView.map(l => l.ts.slice(11) + '  ' + l.msg).join('\n'), '已复制日志'); },
     async call(method, url, body, okMsg) {
       try {
         const r = await api(method, url, body);
@@ -169,7 +212,7 @@ createApp({
     },
     async loadTasks() {
       const r = await api('GET', `/api/tasks?archived=${this.showArchived ? 1 : 0}&limit=${this.limit}&q=${encodeURIComponent(this.query.trim())}`);
-      this.tasks = Array.isArray(r) ? r : (r.items || []);
+      this.tasks = (Array.isArray(r) ? r : (r.items || [])).filter(t => !this.hidT.includes(t.id));
       this.total = Array.isArray(r) ? r.length : (r.total || 0);
     },
     onSearch() {
@@ -178,7 +221,12 @@ createApp({
     },
     clearSearch() { this.query = ''; this.limit = 30; this.loadTasks(); },
     async loadMore() { this.limit += 30; await this.loadTasks(); },
-    async loadTask() { if (this.task) { this.task = await api('GET', '/api/tasks/' + this.task.id); this.pickTarget(); } },
+    async loadTask() {
+      if (!this.task) return;
+      const t = await api('GET', '/api/tasks/' + this.task.id);
+      t.targets = t.targets.filter(g => !this.hidG.includes(g.id));
+      this.task = t; this.pickTarget();
+    },
     // the environment tab: keep the current one; else the one used last time (remembered by name); else the first
     pickTarget() {
       const ts = (this.task && this.task.targets) || [];
@@ -194,8 +242,29 @@ createApp({
         if (this.view === 'task' && this.task) {
           await this.loadTask();
           if (this.lg.open) await this.loadLogs();
-        } else if (this.view === 'tasks') await this.loadTasks();
+          this.watchRuns(this.task.targets, this.task.req_name);
+        } else if (this.view === 'tasks') { await this.loadTasks(); this.watchRuns(this.tasks.flatMap(t => t.targets.map(g => ({ ...g, _t: t.req_name })))); }
+        else document.title = '发布助手';
       } catch (e) { /* polling errors are silent */ }
+    },
+    // tell the user when a run ends, and show progress in the tab title
+    watchRuns(gs, name) {
+      let done = 0, all = 0, running = 0;
+      for (const g of gs) {
+        const prev = this.prevRun[g.id];
+        if (prev === 'running' && g.run_state !== 'running') {
+          const who = `「${g._t || name || ''} ${g.label}」`;
+          if (g.run_state === 'done') this.say(`${who}已完成`);
+          else if (g.run_state === 'failed') this.say(`${who}已中止：${this.brief(g.run_msg)}`, true);
+        }
+        this.prevRun[g.id] = g.run_state;
+        if (g.run_state === 'running') { running++; done += (g.merged || 0) + (g.built || 0); all += (g.merge_total || 0) + (g.build_total || 0); }
+      }
+      if (this.view === 'task' && this.task) {
+        const g = gs.find(x => x.run_state === 'running');
+        if (g && g.rows) { const en = g.rows.filter(r => r.enabled); const d = en.filter(r => ['done', 'nochange'].includes(r.merge_state)).length + en.filter(r => r.build_state === 'success').length; document.title = `(${d}/${en.length * 2}) 运行中 · 发布助手`; return; }
+      }
+      document.title = running ? `(${done}/${all}) 运行中 · 发布助手` : '发布助手';
     },
     async go(v) {
       this.view = v; this.lg.open = false;
@@ -396,8 +465,12 @@ createApp({
       await this.loadTask();
     },
     async removeTask(t) {
-      if (!(await this.ask('删除任务「' + (t.req_name || t.req_no) + '」？只删除这里的记录，不会动 GitLab 和 Jenkins。'))) return;
-      await this.call('DELETE', '/api/tasks/' + t.id); await this.go('tasks');
+      const id = t.id, name = t.req_name || t.req_no || '任务';
+      this.undoable(`已删除「${name}」`,
+        () => { this.hidT.push(id); },
+        () => { this.hidT = this.hidT.filter(x => x !== id); this.loadTasks(); },
+        async () => { await api('DELETE', '/api/tasks/' + id); this.hidT = this.hidT.filter(x => x !== id); });
+      await this.go('tasks');
     },
     async archive(t) { await this.call('POST', `/api/tasks/${t.id}/archive?archived=${t.archived ? 0 : 1}`); await this.go('tasks'); },
 
@@ -427,8 +500,11 @@ createApp({
       if (added) this.selTarget(added);
     },
     async removeTarget(g) {
-      if (!(await this.ask('删除发布目标「' + g.label + '」及其状态记录？'))) return;
-      await this.call('DELETE', '/api/targets/' + g.id); await this.loadTask();
+      const id = g.id;
+      this.undoable(`已删除发布目标「${g.label}」`,
+        () => { this.hidG.push(id); this.task.targets = this.task.targets.filter(x => x.id !== id); this.curGid = null; this.pickTarget(); },
+        () => { this.hidG = this.hidG.filter(x => x !== id); this.loadTask(); },
+        async () => { await api('DELETE', '/api/targets/' + id); this.hidG = this.hidG.filter(x => x !== id); await this.loadTask(); });
     },
 
     // ---------- rows
@@ -600,7 +676,6 @@ createApp({
       const rows = await api('GET', `/api/targets/${this.lg.gid}/logs?after=${this.lg.last}`);
       if (!rows.length) return;
       this.lg.items.push(...rows); this.lg.last = rows[rows.length - 1].id;
-      this.$nextTick(() => { const b = this.$refs.logbox; if (b) b.scrollTop = b.scrollHeight; });
     },
 
     // ---------- clipboard

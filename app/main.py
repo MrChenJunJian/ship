@@ -383,7 +383,7 @@ def list_tasks(archived: int = 0, q: str = "", limit: int = 30, offset: int = 0)
         marks = ",".join("?" * len(items))
         ids = [t["id"] for t in items]
         counts = {r["task_id"]: r["n"] for r in db.q(f"SELECT task_id, COUNT(*) n FROM task_projects WHERE task_id IN ({marks}) GROUP BY task_id", ids)}
-        targets = db.q(f"SELECT id, task_id, label, run_state, sql_done FROM targets WHERE task_id IN ({marks}) ORDER BY id", ids)
+        targets = db.q(f"SELECT id, task_id, label, run_state, run_msg, sql_done FROM targets WHERE task_id IN ({marks}) ORDER BY id", ids)
         sql_counts = {r["task_id"]: r["n"] for r in db.q(f"SELECT task_id, COUNT(*) n FROM task_sqls WHERE task_id IN ({marks}) GROUP BY task_id", ids)}
         stats = {}
         if targets:
@@ -409,6 +409,7 @@ def list_tasks(archived: int = 0, q: str = "", limit: int = 30, offset: int = 0)
                     "id": g["id"],
                     "label": g["label"],
                     "run_state": g["run_state"],
+                    "run_msg": g["run_msg"],
                     "sql_done": g["sql_done"],
                     "total": s.get("total", 0),
                     "merge_total": s.get("merge_total") or 0,

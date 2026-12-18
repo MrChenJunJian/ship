@@ -381,8 +381,8 @@ tbody tr:hover .acts .btn{border-color:color-mix(in srgb,var(--pri) 35%,var(--li
 .toast .ti{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#22c55e;color:#fff;font-size:13px;font-weight:800;flex:none}
 .toast.err{background:color-mix(in srgb,#8f1d27 96%,transparent)}
 .toast.err .ti{background:#fff;color:var(--err)}
-.toast::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:100%;background:rgba(255,255,255,.55);transform-origin:left;animation:tleft 1.8s linear forwards}
-.toast.err::after{animation-duration:5s}
+.toast::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:100%;background:rgba(255,255,255,.55);transform-origin:left;animation:tleft var(--td,1.8s) linear forwards}
+
 @keyframes toastin{from{opacity:0;transform:translate(-50%,16px) scale(.96)}}
 @keyframes tleft{to{transform:scaleX(0)}}
 
@@ -406,3 +406,42 @@ tbody tr:hover .acts .btn{border-color:color-mix(in srgb,var(--pri) 35%,var(--li
 @media (max-width:760px){.top nav a{padding:6px 10px}.kbd{display:none}thead th{top:60px}}
 .tgt{overflow:visible}.tgt>.hd{border-radius:calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0}.tgt>.ft{border-radius:0 0 calc(var(--r) - 1px) calc(var(--r) - 1px)}
 
+
+/* dropdown menu */
+.dd{position:relative;display:inline-block}
+.ddm{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:160px;padding:6px;border-radius:12px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow-h);text-align:left;animation:pop .16s var(--ease)}
+.ddm button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--text);padding:7px 12px;border-radius:8px;white-space:nowrap}
+.ddm button:hover:not([disabled]){background:var(--pri-bg);color:var(--pri)}
+.ddm button.danger{color:var(--err)}
+.ddm button.danger:hover{background:var(--err-bg);color:var(--err)}
+.ddm button[disabled]{opacity:.4;cursor:not-allowed}
+
+/* short failure text + details */
+.more{margin-left:8px;font-size:12px;font-weight:600;white-space:nowrap}
+.detail{margin-top:6px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--card) 70%,transparent);font-size:12.5px;color:var(--text);word-break:break-all;white-space:pre-wrap}
+.detail a{display:block;margin-top:4px;word-break:break-all}
+.failline{margin-top:10px;padding:5px 10px;border-radius:8px;background:var(--err-bg);color:var(--err);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg .detail{max-width:340px}
+
+/* toast action */
+.toast .tact{margin-left:8px;border:1px solid rgba(255,255,255,.5);background:transparent;color:#fff;border-radius:8px;padding:2px 12px;font-weight:600}
+.toast .tact:hover{background:rgba(255,255,255,.2)}
+
+/* log toolbar */
+.logs .lh{flex-wrap:wrap}
+.logs .lh .check{margin-right:4px}
+
+/* narrow screens: project table becomes stacked cards */
+@media (max-width:760px){
+  .tbl table,.tbl tbody,.tbl tr,.tbl td{display:block;width:100%}
+  .tbl thead{display:none}
+  .tbl tbody tr{padding:10px 12px;border-bottom:1px solid var(--line)}
+  .tbl td{border:0;padding:4px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .tbl td::before{color:var(--sub);font-size:12px;min-width:56px}
+  .tbl td:nth-child(2)::before{content:"顺序"}.tbl td:nth-child(4)::before{content:"合并"}.tbl td:nth-child(5)::before{content:"CI"}
+  .tbl td:nth-child(6)::before{content:"发布"}.tbl td:nth-child(7)::before{content:"制品"}
+  .tbl td.acts{justify-content:flex-end}
+  .tbl td.blank{display:block}
+  .ddm{right:auto;left:0}
+  thead th{position:static}
+}

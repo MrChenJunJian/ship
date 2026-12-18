@@ -67,6 +67,7 @@
           </div>
           <div class="ttl">{{ t.req_name || '（未命名）' }}</div>
           <div class="chip"><span class="g">⎇</span>{{ t.source_branch || '未填分支' }}</div>
+          <template v-for="g in t.targets" :key="'f'+g.id"><div class="failline" v-if="g.run_state==='failed' && g.run_msg" :title="g.run_msg"><b>{{ g.label }}</b> {{ brief(g.run_msg) }}</div></template>
           <div class="mini" v-for="g in t.targets" :key="g.id">
             <div class="mini-hd">
               <b>{{ g.label }}</b>
@@ -105,8 +106,13 @@
       </div>
       <div class="grow"></div>
       <button class="btn" @click="openTask(task)">编辑任务</button>
-      <button class="btn" @click="archive(task)">{{ task.archived ? '取消归档' : '归档' }}</button>
-      <button class="btn danger" @click="removeTask(task)">删除</button>
+      <div class="dd" :class="{open: menu==='task'}">
+        <button class="btn" @click.stop="toggleMenu('task')">更多 ▾</button>
+        <div class="ddm" v-if="menu==='task'" @click.stop>
+          <button @click="menu='';archive(task)">{{ task.archived ? '取消归档' : '归档' }}</button>
+          <button class="danger" @click="menu='';removeTask(task)">删除任务</button>
+        </div>
+      </div>
     </div>
 
     <div class="card sqlcard" :class="{warn: task.sqls.length}">
@@ -183,7 +189,11 @@
         <button class="btn sm danger" @click="removeTarget(g)" :disabled="g.running">删除</button>
       </div>
       <div class="bd flush" v-if="g.run_state==='failed' || g.run_state==='stopped' || g.run_state==='done' || (g.run_state==='idle' && g.run_msg)">
-        <div class="alert" :class="g.run_state==='failed' ? 'err' : g.run_state==='done' ? 'ok' : ''">{{ g.run_msg }}</div>
+        <div class="alert" :class="g.run_state==='failed' ? 'err' : g.run_state==='done' ? 'ok' : ''">
+          <span>{{ brief(g.run_msg) }}</span>
+          <a class="more" v-if="hasMore(g.run_msg)" @click="toggleMsg('g'+g.id)">{{ openMsg['g'+g.id] ? '收起' : '查看详情' }}</a>
+          <div class="detail" v-if="openMsg['g'+g.id]">{{ g.run_msg }}<div v-for="u in urls(g.run_msg)" :key="u"><a :href="u" target="_blank">{{ u }} ↗</a></div></div>
+        </div>
       </div>
       <div class="bd flush" v-if="missing(g).length">
         <div class="alert err">
@@ -207,7 +217,10 @@
               <a v-if="r.mr_url" class="badge link" :class="mergeBadge(r.merge_state).c" :href="r.mr_url" target="_blank" :title="'打开 GitLab 的 MR !' + r.mr_iid">{{ mergeBadge(r.merge_state).t }}</a>
               <span v-else class="badge" :class="mergeBadge(r.merge_state).c">{{ mergeBadge(r.merge_state).t }}</span>
               <span class="hint" v-if="r.mr_url"> !{{ r.mr_iid }}</span>
-              <div class="msg" :class="{err: isBad(r.merge_state)}" v-if="r.merge_msg && r.merge_state!=='done'">{{ r.merge_msg }}</div>
+              <div class="msg" :class="{err: isBad(r.merge_state)}" v-if="r.merge_msg && r.merge_state!=='done'">{{ brief(r.merge_msg) }}
+                <a class="more" v-if="hasMore(r.merge_msg)" @click="toggleMsg('m'+g.id+'-'+r.project_id)">{{ openMsg['m'+g.id+'-'+r.project_id] ? '收起' : '详情' }}</a>
+                <div class="detail" v-if="openMsg['m'+g.id+'-'+r.project_id]">{{ r.merge_msg }}<div v-for="u in urls(r.merge_msg)" :key="u"><a :href="u" target="_blank">{{ u }} ↗</a></div></div>
+              </div>
               <button class="btn sm danger" v-if="canClose(r)" @click="closeMr(g,r)" style="margin-top:4px" title="关闭这个 MR，不合并">关闭 MR</button>
             </td>
             <td>
@@ -222,15 +235,23 @@
               <span class="hint" v-if="r.build_url"> #{{ r.build_no }}</span>
               <span class="hint" v-if="r.needs_deploy && r.build_state!=='building'"> · 待发布</span>
               </template>
-              <div class="msg err" v-if="r.build_state==='failed'">{{ r.build_msg }}</div>
+              <div class="msg err" v-if="r.build_state==='failed'">{{ brief(r.build_msg) }}
+                <a class="more" v-if="hasMore(r.build_msg)" @click="toggleMsg('b'+g.id+'-'+r.project_id)">{{ openMsg['b'+g.id+'-'+r.project_id] ? '收起' : '详情' }}</a>
+                <div class="detail" v-if="openMsg['b'+g.id+'-'+r.project_id]">{{ r.build_msg }}<div v-for="u in urls(r.build_msg)" :key="u"><a :href="u" target="_blank">{{ u }} ↗</a></div></div>
+              </div>
               <button class="btn sm danger" v-if="g.running && (r.build_state==='building' || r.build_state==='queued')" @click="cancelBuild(g,r)" style="margin-top:4px">取消构建</button>
             </td>
             <td><span class="artifact" v-if="r.artifact" @click="copy(r.artifact,'已复制 '+r.artifact)" title="点击复制">{{ r.artifact }}<em>复制</em></span><span class="hint" v-else>—</span></td>
             <td class="acts">
               <button class="btn sm" v-if="r.merge_state==='no_target'" @click="createBranch(g,r)">创建分支</button>
-              <button class="btn sm" :disabled="g.running" @click="runRow(g,r,'merge')" title="只合并这个工程">合并</button>
-              <button class="btn sm" :disabled="(g.running && !canDeployNow(g,r)) || !!r.no_deploy" @click="runRow(g,r,'deploy')" :title="canDeployNow(g,r) ? '已合并，不用等 CI，现在就发布' : '只发布这个工程'">发布</button>
-              <button class="icon" :disabled="g.running" @click="resetRow(g,r)" title="重置状态">⟲</button>
+              <div class="dd" :class="{open: menu==='r'+g.id+'-'+r.project_id}">
+                <button class="btn sm" @click.stop="toggleMenu('r'+g.id+'-'+r.project_id)">操作 ▾</button>
+                <div class="ddm" v-if="menu==='r'+g.id+'-'+r.project_id" @click.stop>
+                  <button :disabled="g.running" @click="menu='';runRow(g,r,'merge')">只合并这个工程</button>
+                  <button :disabled="(g.running && !canDeployNow(g,r)) || !!r.no_deploy" @click="menu='';runRow(g,r,'deploy')">{{ canDeployNow(g,r) ? '现在发布（已合并）' : '只发布这个工程' }}</button>
+                  <button :disabled="g.running" @click="menu='';resetRow(g,r)">重置状态</button>
+                </div>
+              </div>
             </td>
           </tr>
           <tr v-if="!g.rows.length"><td colspan="8" class="blank">这个任务还没有工程</td></tr>
@@ -317,21 +338,22 @@
 
   <!-- ===================== 设置 ===================== -->
   <main class="wrap narrow" v-if="view==='settings' && settings">
-    <div class="bar"><div><h2>设置</h2><div class="sub">保存在本机，Token 不会显示出来</div></div><div class="grow"></div>
+    <div class="bar"><div><h2>设置</h2><div class="sub">保存在本机，Token 默认隐藏</div></div><div class="grow"></div>
+      <label class="check hint"><input type="checkbox" v-model="showTok"> 显示 Token</label>
       <button class="btn danger" @click="shutdown" title="停止所有运行并关闭本服务">关闭服务</button>
       <button class="btn pri" @click="saveSettings">保存</button>
     </div>
 
     <div class="card"><div class="hd"><span class="ico">🦊</span><b>GitLab</b><div class="grow"></div><span class="tres" :class="testRes.gitlab.ok ? 'ok' : 'err'" v-if="testRes.gitlab" :title="testRes.gitlab.msg">{{ testRes.gitlab.ok ? '✓' : '✕' }} {{ testRes.gitlab.msg }}</span><button class="btn sm" :disabled="!!testBusy" @click="testConn('gitlab')">{{ testBusy==='gitlab' ? '测试中…' : '测试连接' }}</button></div><div class="bd">
       <label class="f"><span>地址</span><input v-model="settings.gitlab_url" placeholder="https://gitlab.example.com"></label>
-      <label class="f"><span>Access Token（需要 api 权限）</span><input type="password" v-model="settings.gitlab_token" placeholder="glpat-..."></label>
+      <label class="f"><span>Access Token（需要 api 权限）</span><input :type="showTok ? 'text' : 'password'" v-model="settings.gitlab_token" placeholder="glpat-..."></label>
     </div></div>
 
     <div class="card"><div class="hd"><span class="ico">📘</span><b>Confluence</b><span class="hint">读取设计文档里的 SQL</span><div class="grow"></div><span class="tres" :class="testRes.confluence.ok ? 'ok' : 'err'" v-if="testRes.confluence" :title="testRes.confluence.msg">{{ testRes.confluence.ok ? '✓' : '✕' }} {{ testRes.confluence.msg }}</span><button class="btn sm" :disabled="!!testBusy" @click="testConn('confluence')">{{ testBusy==='confluence' ? '测试中…' : '测试连接' }}</button></div><div class="bd">
       <label class="f"><span>地址（Cloud 要带 /wiki，例如 https://xxx.atlassian.net/wiki；自建的填站点根地址）</span><input v-model="settings.confluence_url" placeholder="https://wiki.example.com"></label>
       <div class="row">
         <label class="f grow"><span>账号（自建用「个人访问令牌」时留空；Cloud 填邮箱）</span><input v-model="settings.confluence_user"></label>
-        <label class="f grow"><span>Token</span><input type="password" v-model="settings.confluence_token"></label>
+        <label class="f grow"><span>Token</span><input :type="showTok ? 'text' : 'password'" v-model="settings.confluence_token"></label>
       </div>
     </div></div>
 
@@ -339,7 +361,7 @@
       <label class="f"><span>地址</span><input v-model="settings.jenkins_url" placeholder="https://jenkins.example.com"></label>
       <div class="row">
         <label class="f grow"><span>账号</span><input v-model="settings.jenkins_user"></label>
-        <label class="f grow"><span>API Token</span><input type="password" v-model="settings.jenkins_token"></label>
+        <label class="f grow"><span>API Token</span><input :type="showTok ? 'text' : 'password'" v-model="settings.jenkins_token"></label>
       </div>
       <label class="f"><span>Jenkins job 命名（{name} 会换成 GitLab 工程名；工程清单里单独填了 job 的优先）</span><input v-model="settings.jenkins_job_template" placeholder="k8s-compile-uat-{name}"></label>
       <div class="row">
@@ -553,8 +575,12 @@
 
   <!-- ===================== 日志 ===================== -->
   <div class="logs" v-if="lg.open">
-    <div class="lh"><b>日志</b><span class="hint">{{ lg.label }}</span><div class="grow"></div><button class="icon" @click="lg.open=false">✕</button></div>
-    <pre ref="logbox"><div v-for="l in lg.items" :key="l.id" :class="l.level">{{ l.ts.slice(11) }}  {{ l.msg }}</div></pre>
+    <div class="lh"><b>日志</b><span class="hint">{{ lg.label }}</span><div class="grow"></div>
+      <label class="check hint"><input type="checkbox" v-model="lgErr"> 只看错误</label>
+      <label class="check hint"><input type="checkbox" v-model="lgAuto"> 自动滚到底</label>
+      <button class="btn sm" @click="copyLogs">复制全部</button>
+      <button class="icon" @click="lg.open=false">✕</button></div>
+    <pre ref="logbox"><div v-for="l in lgView" :key="l.id" :class="l.level">{{ l.ts.slice(11) }}  {{ l.msg }}</div><div class="hint" v-if="!lgView.length">{{ lgErr ? '没有错误日志' : '还没有日志' }}</div></pre>
   </div>
 
   <div class="mask cf" v-if="cf.open" @mousedown.self="cfDone(false)" @keydown.esc="cfDone(false)" tabindex="-1">
@@ -569,7 +595,7 @@
   <div class="ft"><button class="btn" @click="cfDone(false)">取消</button>
     <button id="cf-ok" class="btn" :class="cf.danger ? 'danger solid' : 'pri'" @click="cfDone(true)">{{ cf.ok }}</button></div>
 </div></div>
-<div class="toast" :class="{err: toast.err}" v-if="toast.msg" :key="toast.k" role="status" aria-live="polite"><span class="ti">{{ toast.err ? '!' : '✓' }}</span>{{ toast.msg }}</div>
+<div class="toast" :class="{err: toast.err}" v-if="toast.msg" :key="toast.k" :style="{'--td': toast.dur + 'ms'}" role="status" aria-live="polite"><span class="ti">{{ toast.err ? '!' : '✓' }}</span>{{ toast.msg }}<button class="tact" v-if="toast.act" @click="toast.act.fn()">{{ toast.act.t }}</button></div>
   <button class="totop" v-if="showTop" @click="toTop" title="回到顶部">↑</button>
 </div>
 <script src="/static/vue.js"></script>
