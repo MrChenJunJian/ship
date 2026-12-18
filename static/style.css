@@ -298,3 +298,8 @@ a.badge.link:hover::after{opacity:1}
 .tres{font-size:12.5px;font-weight:600;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:4px}
 .tres.ok{color:var(--ok,#16a34a)}
 .tres.err{color:var(--err)}
+
+/* 任务详情表头里的「调整合并顺序」小按钮 */
+th .btn.ord { margin-left: 4px; padding: 1px 8px; font-size: 12px; font-weight: 500; vertical-align: middle; }
+/* 任务表里的合并顺序：只显示第几块的圆形序号 */
+.ordno{width:22px;height:22px;border-radius:50%;background:linear-gradient(135deg,var(--pri),var(--pri2));color:#fff;font-weight:700;font-size:12px;display:inline-grid;place-items:center}

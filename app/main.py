@@ -433,12 +433,12 @@ def create_task(t: TaskIn):
     return {"id": tid}
 
 
-def _target_out(g):
+def _target_out(g, layout=None):
     rows = runner.rows_of(g["id"])
     on = [r for r in rows if r["enabled"]]
     names = {r["project_id"]: r["name"] for r in on}
-    pre = blocks.prereqs_for(on)
-    pos = blocks.positions()
+    pre = blocks.prereqs_for(on, layout)
+    pos = blocks.positions(layout)
     base = db.get_settings().get("jenkins_url", "")
     for r in rows:
         eff = r["ptype"] or rules.detect_type(r["name"])
@@ -447,6 +447,7 @@ def _target_out(g):
         r["wait_for"] = sorted(names[i] for i in pre.get(r["project_id"], ())) if r["enabled"] else []
         r["block"] = pos[r["project_id"]][1] if r["project_id"] in pos else ""
         r["build_url"] = localize(r["build_url"], base)
+    rows.sort(key=lambda r: pos[r["project_id"]][0] if r["project_id"] in pos else -1)  # 列表按合并先后排：立即合并的在前，再按顺序块（同块保持原顺序）
     g["rows"] = rows
     g["running"] = g["id"] in runner.RUNNERS
     rn = runner.RUNNERS.get(g["id"])
@@ -460,10 +461,43 @@ def get_task(tid: int):
     if not t:
         raise HTTPException(404, "任务不存在")
     t["project_ids"] = [r["project_id"] for r in db.q("SELECT project_id FROM task_projects WHERE task_id=? ORDER BY ord", (tid,))]
-    t["targets"] = [_target_out(g) for g in db.q("SELECT * FROM targets WHERE task_id=? ORDER BY id", (tid,))]
+    layout = blocks.task_layout(t)
+    t["merge_custom"] = layout is not None  # true: this task has its own merge order
+    t["targets"] = [_target_out(g, layout) for g in db.q("SELECT * FROM targets WHERE task_id=? ORDER BY id", (tid,))]
     t["sqls"] = _sqls_out(tid)
     t["design_link"] = page_link(t["design_url"], db.get_settings()["confluence_url"])
     return t
+
+
+@app.get("/api/tasks/{tid}/merge_order")
+def get_merge_order(tid: int):
+    """The order this task merges in. Not custom yet: the global order, cut down to this task's projects (a start for editing)."""
+    t = db.q1("SELECT * FROM tasks WHERE id=?", (tid,))
+    if not t:
+        raise HTTPException(404, "任务不存在")
+    ids = [r["project_id"] for r in db.q("SELECT project_id FROM task_projects WHERE task_id=? ORDER BY ord", (tid,))]
+    layout = blocks.task_layout(t)
+    custom = layout is not None
+    base = layout if custom else blocks.load()
+    own = set(ids)
+    out = [{"name": b["name"], "project_ids": [p for p in b["project_ids"] if p in own]} for b in base]
+    if not custom:
+        out = [b for b in out if b["project_ids"]]  # global blocks with none of this task's projects are just noise here
+    return {"custom": custom, "blocks": out, "project_ids": ids}
+
+
+@app.put("/api/tasks/{tid}/merge_order")
+def put_merge_order(tid: int, b: BlocksIn):
+    if not db.q1("SELECT id FROM tasks WHERE id=?", (tid,)):
+        raise HTTPException(404, "任务不存在")
+    return {"custom": True, "blocks": blocks.save_task(tid, [x.model_dump() for x in b.blocks])}
+
+
+@app.delete("/api/tasks/{tid}/merge_order")
+def reset_merge_order(tid: int):
+    """Follow the global merge order again."""
+    blocks.clear_task(tid)
+    return {"custom": False}
 
 
 @app.put("/api/tasks/{tid}")

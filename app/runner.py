@@ -228,7 +228,7 @@ class Runner(threading.Thread):
             self.jk = Jenkins()
         self.done = {r["project_id"]: threading.Event() for r in todo}
         self.ok = set()
-        pre_all = blocks.prereqs_for(rows) if (self.mode == "all" and todo and not self.flat) else {}
+        pre_all = blocks.prereqs_for(rows, blocks.task_layout(self.task)) if (self.mode == "all" and todo and not self.flat) else {}
         with ThreadPoolExecutor(max(1, min(16, len(now) + len(todo)))) as dex:
             self.dex = dex
             for r in now:
@@ -274,15 +274,15 @@ class Runner(threading.Thread):
 
     def merge_all(self, gl: GitLab, todo):
         by = {r["project_id"]: r for r in todo}
-        pre = {r["project_id"]: set() for r in todo} if self.flat else blocks.prereqs_for(todo)
+        pre = {r["project_id"]: set() for r in todo} if self.flat else blocks.prereqs_for(todo, blocks.task_layout(self.task))
         if self.flat:
             self.log("一次全部创建并合并，不按顺序块")
         order = blocks.topo([r["project_id"] for r in todo], pre)
         done, ok = self.done, self.ok
         if any(pre.values()):
-            pos = blocks.positions()
+            pos = blocks.positions(blocks.task_layout(self.task))
             self.log("合并顺序：" + " → ".join(
-                f"[{name}] " + "、".join(by[p]["name"] for p in order if pos.get(p, (0, ""))[1] == name and p in by)
+                f"[第{name}块] " + "、".join(by[p]["name"] for p in order if pos.get(p, (0, ""))[1] == name and p in by)
                 for name in dict.fromkeys(pos[p][1] for p in order if p in pos)) + "；没放进块里的立即合并")
 
         def job(pid):

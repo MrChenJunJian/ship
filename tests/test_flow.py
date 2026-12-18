@@ -336,7 +336,7 @@ def test_blocks_api(env):
     got = c.get("/api/blocks").json()
     assert got == [{"name": "先", "project_ids": [a, b]}, {"name": "顺序块 2", "project_ids": []}]  # one block per project, unknown dropped
     row = {x["name"]: x for x in c.get(f"/api/tasks/{db.q1('SELECT id FROM tasks')['id']}").json()["targets"][0]["rows"]}
-    assert row["biz-commons"]["block"] == "先" and row["biz-mall-application"]["block"] == ""
+    assert row["biz-commons"]["block"] == "1" and row["biz-mall-application"]["block"] == ""
 
 
 def test_unchanged_project_deployed_only_when_picked(env):
@@ -501,3 +501,52 @@ def test_dependency_project_is_merged_but_never_deployed(env):
     runner.start(gid, "all", extra=[pids["biz-commons"]])
     wait(gid)
     assert FakeJK.triggered == []
+
+def test_task_merge_order_overrides_global(env, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    gid, pids = env
+    tid = db.q1("SELECT id FROM tasks")["id"]
+    com, ctr, mall = pids["biz-commons"], pids["biz-center-trade"], pids["biz-mall-application"]
+    blocks.save([{"name": "全局A", "project_ids": [com]}, {"name": "全局B", "project_ids": [ctr]}])  # global: commons first
+    c = TestClient(main.app)
+
+    got = c.get(f"/api/tasks/{tid}/merge_order").json()  # nothing set yet: starts from the global order
+    assert got["custom"] is False and [b["name"] for b in got["blocks"]] == ["全局A", "全局B"]
+    assert c.get(f"/api/tasks/{tid}").json()["merge_custom"] is False
+
+    # this task: mall first, then commons; center-trade is in no block (unknown ids are dropped)
+    r = c.put(f"/api/tasks/{tid}/merge_order", json={"blocks": [
+        {"name": "先", "project_ids": [mall]}, {"name": "", "project_ids": [com, 999]}]})
+    assert r.status_code == 200
+    d = c.get(f"/api/tasks/{tid}").json()
+    assert d["merge_custom"] is True
+    row = {x["name"]: x for x in d["targets"][0]["rows"]}
+    assert row["biz-mall-application"]["block"] == "1" and row["biz-commons"]["block"] == "2"
+    assert row["biz-center-trade"]["block"] == ""  # global order no longer applies to this task
+    assert row["biz-commons"]["wait_for"] == ["biz-mall-application"]
+    assert [x["name"] for x in d["targets"][0]["rows"]] == ["biz-center-trade", "biz-mall-application", "biz-commons"]  # 列表按合并先后排
+    assert blocks.load()[0]["name"] == "全局A"  # the global order is untouched
+
+    order = []
+    orig = FakeGL.merge_mr
+    monkeypatch.setattr(FakeGL, "merge_mr", lambda self, path, iid: (order.append(path), orig(self, path, iid))[1])
+    runner.start(gid, "all")
+    wait(gid)
+    assert order.index("g/biz-mall-application") < order.index("g/biz-commons")
+
+    assert c.delete(f"/api/tasks/{tid}/merge_order").json() == {"custom": False}  # back to the global order
+    d = c.get(f"/api/tasks/{tid}").json()
+    assert d["merge_custom"] is False
+    assert {x["name"]: x["block"] for x in d["targets"][0]["rows"]}["biz-commons"] == "1"
+
+
+def test_task_merge_order_empty_means_merge_all_at_once(env):
+    gid, pids = env
+    tid = db.q1("SELECT id FROM tasks")["id"]
+    blocks.save([{"name": "A", "project_ids": [pids["biz-commons"]]}, {"name": "B", "project_ids": [pids["biz-center-trade"]]}])
+    blocks.save_task(tid, [])
+    pre = blocks.prereqs_for(runner.rows_of(gid), blocks.layout_of_task(tid))
+    assert all(not v for v in pre.values())

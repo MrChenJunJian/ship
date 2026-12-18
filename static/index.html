@@ -15,7 +15,7 @@
       <span>发布助手</span>
     </div>
     <nav>
-      <a :class="{on: view==='tasks' || view==='task'}" @click="go('tasks')">📋 任务</a>
+      <a :class="{on: view==='tasks' || view==='task' || view==='taskorder'}" @click="go('tasks')">📋 任务</a>
       <a :class="{on: view==='blocks'}" @click="go('blocks')">🧱 合并顺序</a>
       <a :class="{on: view==='settings'}" @click="go('settings')">⚙️ 设置</a>
     </nav>
@@ -182,12 +182,12 @@
       <table>
         <thead><tr>
           <th style="width:36px"><input type="checkbox" :checked="g.rows.every(r=>r.enabled)" @change="toggleAll(g,$event.target.checked)" title="全选/全不选"></th>
-          <th style="width:130px">合并顺序</th><th>工程</th><th>合并</th><th>CI</th><th>发布</th><th>制品</th><th style="width:190px"></th>
+          <th style="width:130px">合并顺序 <button class="btn sm ord" @click="openTaskOrder" :disabled="g.running" :title="task.merge_custom ? '这个任务有自己的合并顺序，点这里调整' : '现在用全局顺序，点这里给这个任务单独调整'">{{ task.merge_custom ? '单独 ✎' : '调整' }}</button></th><th>工程</th><th>合并</th><th>CI</th><th>发布</th><th>制品</th><th style="width:190px"></th>
         </tr></thead>
         <tbody>
           <tr v-for="(r,i) in g.rows" :key="r.project_id" :class="{off: !r.enabled}">
             <td><input type="checkbox" :checked="!!r.enabled" :disabled="g.running" @change="setEnabled(g,r,$event.target.checked)"></td>
-            <td class="waitfor"><span class="tag pri" v-if="r.block" :title="r.wait_for.length ? '等 ' + r.wait_for.join('、') : '第一块，不用等'">{{ r.block }}</span><span class="hint" v-else>立即合并</span></td>
+            <td class="waitfor"><span class="ordno" v-if="r.block" :title="'第 ' + r.block + ' 块' + (r.wait_for.length ? '，等 ' + r.wait_for.join('、') : '，不用等')">{{ r.block }}</span><span class="hint" v-else>立即合并</span></td>
             <td><div class="proj">{{ r.name }}<button class="cp" @click.stop="copy(r.name, '已复制工程名')" title="复制工程名"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div><span class="tag">{{ r.type_label }}</span></td>
             <td>
               <a v-if="r.mr_url" class="badge link" :class="mergeBadge(r.merge_state).c" :href="r.mr_url" target="_blank" :title="'打开 GitLab 的 MR !' + r.mr_iid">{{ mergeBadge(r.merge_state).t }}</a>
@@ -248,20 +248,23 @@
   </main>
 
   <!-- ===================== 合并顺序 ===================== -->
-  <main class="wrap" v-if="view==='blocks'">
-    <div class="bar"><div><h2>合并顺序</h2>
-      <div class="sub">顺序块从上到下依次合并：上一块的工程全部合并并通过 CI，再合并下一块。同一块里的工程一起合并。没放进块里的工程立即合并，不等任何块。</div></div>
-      <div class="grow"></div><button class="btn pri" @click="addBlock">＋ 新建顺序块</button></div>
+  <main class="wrap" v-if="view==='blocks' || view==='taskorder'">
+    <div class="crumb" v-if="blk.tid"><button class="btn back" @click="backToTask" title="返回任务"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>返回任务</button></div>
+    <div class="bar"><div><h2>{{ blk.tid ? '这个任务的合并顺序' : '合并顺序' }}</h2>
+      <div class="sub" v-if="blk.tid">只对这个任务生效，不影响其他任务。<template v-if="blk.custom">现在是这个任务单独设置的顺序。</template><template v-else>现在还在用全局顺序，下面是它的副本，改动后就变成这个任务单独的顺序。</template>顺序块从上到下依次合并：上一块全部合并并通过 CI，再合并下一块。没放进块的工程立即合并。</div>
+      <div class="sub" v-else>顺序块从上到下依次合并：上一块的工程全部合并并通过 CI，再合并下一块。同一块里的工程一起合并。没放进块里的工程立即合并，不等任何块。</div></div>
+      <div class="grow"></div>
+      <button class="btn" v-if="blk.tid && blk.custom" @click="resetTaskOrder" title="丢掉这个任务单独的顺序，改回全局顺序">改回全局顺序</button>
+      <button class="btn pri" @click="addBlock">＋ 新建顺序块</button></div>
 
     <div class="blocks">
       <div class="blist">
-        <div class="hint blank card" v-if="!blk.list.length">还没有顺序块，所有工程都会立即一起合并。点右上角「新建顺序块」，再把工程放进去。</div>
+        <div class="hint blank card" v-if="!blk.list.length">还没有顺序块，{{ blk.tid ? '这个任务的' : '所有' }}工程都会立即一起合并。点右上角「新建顺序块」，再把工程放进去。</div>
         <template v-for="(b,i) in blk.list" :key="i">
           <div class="arrow" v-if="i>0">↓ 上一块合并并通过 CI 后</div>
           <div class="block" :class="{over: blk.over===i}" @dragover.prevent="blk.over=i" @dragleave="blk.over=null" @drop.prevent="dropOn(i)">
             <div class="bh">
               <span class="no">{{ i+1 }}</span>
-              <input class="bname" v-model="b.name" @change="saveBlocks()">
               <span class="hint">{{ b.ids.length }} 个工程</span>
               <div class="grow"></div>
               <button class="btn sm pri" v-if="blk.sel.length" @click="moveTo(i, blk.sel)">放入选中的 {{ blk.sel.length }} 个</button>

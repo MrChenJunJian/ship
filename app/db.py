@@ -125,6 +125,7 @@ CREATE INDEX IF NOT EXISTS ix_sqls_task ON task_sqls(task_id, ord);
 MIGRATIONS = [
     ("projects", "no_deploy", "INTEGER NOT NULL DEFAULT 0"),
     ("tasks", "design_url", "TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "merge_order", "TEXT NOT NULL DEFAULT ''"),  # this task's own merge order (JSON); '' = follow the global one
     ("tasks", "sql_title", "TEXT NOT NULL DEFAULT ''"),
     ("tasks", "sql_fetched_at", "TEXT NOT NULL DEFAULT ''"),
     ("tasks", "sql_hash", "TEXT NOT NULL DEFAULT ''"),

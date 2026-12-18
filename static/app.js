@@ -36,7 +36,7 @@ createApp({
       gm: { open: false, id: null, label: '', target_branch: '', jenkins_env: '', auto_merge: true, assignee_id: null, assignee_name: '', q: '', users: [], env_id: null },
       lg: { open: false, gid: null, label: '', items: [], last: 0 },
       pm: { open: false, g: {}, mode: '', loading: false, rows: [], ids: [] },
-      blk: { list: [], sel: [], filter: '', drag: [], over: null },
+      blk: { list: [], sel: [], filter: '', drag: [], over: null, tid: null, custom: false, own: [] },
       cf: { open: false, title: '', msg: '', rows: [], notes: [], checks: [], ok: '确定', danger: false },
       toast: { msg: '', err: false }, testBusy: '', _toastT: null, timer: null,
     };
@@ -54,7 +54,8 @@ createApp({
     pmap() { const m = {}; for (const p of this.projects) m[p.id] = p; return m; },
     poolAll() {
       const used = new Set(this.blk.list.flatMap(b => b.ids));
-      return this.projects.filter(p => !used.has(p.id));
+      const own = this.blk.tid ? new Set(this.blk.own) : null;  // one task: only that task's projects
+      return this.projects.filter(p => !used.has(p.id) && (!own || own.has(p.id)));
     },
     pool() {
       const f = this.blk.filter.trim().toLowerCase();
@@ -151,7 +152,7 @@ createApp({
       if (v === 'blocks') {
         await this.loadCommon();
         const bs = await api('GET', '/api/blocks');
-        this.blk = { list: bs.map(b => ({ name: b.name, ids: b.project_ids })), sel: [], filter: '', drag: [], over: null };
+        this.blk = { list: bs.map(b => ({ name: b.name, ids: b.project_ids })), sel: [], filter: '', drag: [], over: null, tid: null, custom: false, own: [] };
       }
       if (v === 'settings') {
         this.settings = await api('GET', '/api/settings'); this.testRes = {};
@@ -166,17 +167,36 @@ createApp({
     },
 
     // ---------- merge blocks
+    async openTaskOrder() {
+      const tid = this.task.id;
+      try {
+        await this.loadCommon();
+        const r = await api('GET', '/api/tasks/' + tid + '/merge_order');
+        this.blk = { list: r.blocks.map(b => ({ name: b.name, ids: b.project_ids })), sel: [], filter: '', drag: [], over: null, tid, custom: r.custom, own: r.project_ids };
+        this.view = 'taskorder'; this.lg.open = false;
+      } catch (e) { this.say(e.message, true); }
+    },
+    async backToTask() { await this.openDetail(this.blk.tid); },
+    async resetTaskOrder() {
+      if (!(await this.ask('这个任务改回跟随「合并顺序」页里的全局顺序？这个任务单独设置的顺序会丢掉。'))) return;
+      try {
+        await api('DELETE', '/api/tasks/' + this.blk.tid + '/merge_order');
+        await this.openTaskOrder(); this.say('已改回全局顺序');
+      } catch (e) { this.say(e.message, true); }
+    },
     pname(id) { return (this.pmap[id] || {}).name || ('#' + id); },
     async saveBlocks() {
       try {
-        await api('PUT', '/api/blocks', { blocks: this.blk.list.map(b => ({ name: b.name, project_ids: b.ids })) });
+        const body = { blocks: this.blk.list.map(b => ({ name: '', project_ids: b.ids })) };
+        if (this.blk.tid) { await api('PUT', '/api/tasks/' + this.blk.tid + '/merge_order', body); this.blk.custom = true; }
+        else await api('PUT', '/api/blocks', body);
         this.say('已保存');
       } catch (e) { this.say(e.message, true); }
     },
-    addBlock() { this.blk.list.push({ name: '顺序块 ' + (this.blk.list.length + 1), ids: [] }); this.saveBlocks(); },
+    addBlock() { this.blk.list.push({ name: '', ids: [] }); this.saveBlocks(); },
     async delBlock(i) {
       const b = this.blk.list[i];
-      if (b.ids.length && !(await this.ask(`删除「${b.name}」？里面的 ${b.ids.length} 个工程会回到「立即合并」。`))) return;
+      if (b.ids.length && !(await this.ask(`删除第 ${i + 1} 块？里面的 ${b.ids.length} 个工程会回到「立即合并」。`))) return;
       this.blk.list.splice(i, 1); this.saveBlocks();
     },
     moveBlock(i, d) { const l = this.blk.list; [l[i], l[i + d]] = [l[i + d], l[i]]; this.saveBlocks(); },
