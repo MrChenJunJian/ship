@@ -466,3 +466,6 @@ tbody tr:hover .acts .btn{border-color:color-mix(in srgb,var(--pri) 35%,var(--li
 .pw .eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:none;padding:4px 8px;border-radius:8px;font-size:15px;opacity:.6}
 .pw .eye:hover{opacity:1;background:var(--gray-bg)}
 label.f>span.pw{margin:0;font-size:inherit;color:inherit;font-weight:inherit}
+
+/* top bar stays above cards */
+.top{z-index:35}
