@@ -40,7 +40,7 @@ createApp({
       cf: { open: false, title: '', msg: '', rows: [], notes: [], checks: [], ok: '确定', danger: false },
       toast: { msg: '', err: false, k: 0 }, testBusy: '', _toastT: null, timer: null,
       projOpen: false, pq: '', ptype: 'all', pcollapsed: {}, pshow: 30, pedit: 0, addOpen: false,
-      menu: '', openMsg: {}, hidT: [], hidG: [], lgAuto: true, lgErr: false, showTok: false, prevRun: {}, _lastFocus: null,
+      menu: '', openMsg: {}, hidT: [], hidG: [], lgAuto: true, lgErr: false, showTok: { gitlab_token: false, confluence_token: false, jenkins_token: false }, prevRun: {}, _lastFocus: null,
       theme: localStorage.getItem('shipTheme') || 'auto', flt: 'all', motion: localStorage.getItem('shipMotion') !== 'off', loaded: false, showTop: false,
     };
   },

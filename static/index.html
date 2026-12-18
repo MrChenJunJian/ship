@@ -338,22 +338,21 @@
 
   <!-- ===================== 设置 ===================== -->
   <main class="wrap narrow" v-if="view==='settings' && settings">
-    <div class="bar"><div><h2>设置</h2><div class="sub">保存在本机，Token 默认隐藏</div></div><div class="grow"></div>
-      <label class="check hint"><input type="checkbox" v-model="showTok"> 显示 Token</label>
+    <div class="bar"><div><h2>设置</h2><div class="sub">保存在本机，Token 默认隐藏，点输入框右边的小眼睛可查看</div></div><div class="grow"></div>
       <button class="btn danger" @click="shutdown" title="停止所有运行并关闭本服务">关闭服务</button>
       <button class="btn pri" @click="saveSettings">保存</button>
     </div>
 
     <div class="card"><div class="hd"><span class="ico">🦊</span><b>GitLab</b><div class="grow"></div><span class="tres" :class="testRes.gitlab.ok ? 'ok' : 'err'" v-if="testRes.gitlab" :title="testRes.gitlab.msg">{{ testRes.gitlab.ok ? '✓' : '✕' }} {{ testRes.gitlab.msg }}</span><button class="btn sm" :disabled="!!testBusy" @click="testConn('gitlab')">{{ testBusy==='gitlab' ? '测试中…' : '测试连接' }}</button></div><div class="bd">
       <label class="f"><span>地址</span><input v-model="settings.gitlab_url" placeholder="https://gitlab.example.com"></label>
-      <label class="f"><span>Access Token（需要 api 权限）</span><input :type="showTok ? 'text' : 'password'" v-model="settings.gitlab_token" placeholder="glpat-..."></label>
+      <label class="f"><span>Access Token（需要 api 权限）</span><span class="pw"><input :type="showTok.gitlab_token ? 'text' : 'password'" v-model="settings.gitlab_token" placeholder="glpat-..."><button type="button" class="eye" @click="showTok.gitlab_token=!showTok.gitlab_token" :title="showTok.gitlab_token ? '隐藏' : '显示'" tabindex="-1">{{ showTok.gitlab_token ? '🙈' : '👁' }}</button></span></label>
     </div></div>
 
     <div class="card"><div class="hd"><span class="ico">📘</span><b>Confluence</b><span class="hint">读取设计文档里的 SQL</span><div class="grow"></div><span class="tres" :class="testRes.confluence.ok ? 'ok' : 'err'" v-if="testRes.confluence" :title="testRes.confluence.msg">{{ testRes.confluence.ok ? '✓' : '✕' }} {{ testRes.confluence.msg }}</span><button class="btn sm" :disabled="!!testBusy" @click="testConn('confluence')">{{ testBusy==='confluence' ? '测试中…' : '测试连接' }}</button></div><div class="bd">
       <label class="f"><span>地址（Cloud 要带 /wiki，例如 https://xxx.atlassian.net/wiki；自建的填站点根地址）</span><input v-model="settings.confluence_url" placeholder="https://wiki.example.com"></label>
       <div class="row">
         <label class="f grow"><span>账号（自建用「个人访问令牌」时留空；Cloud 填邮箱）</span><input v-model="settings.confluence_user"></label>
-        <label class="f grow"><span>Token</span><input :type="showTok ? 'text' : 'password'" v-model="settings.confluence_token"></label>
+        <label class="f grow"><span>Token</span><span class="pw"><input :type="showTok.confluence_token ? 'text' : 'password'" v-model="settings.confluence_token"><button type="button" class="eye" @click="showTok.confluence_token=!showTok.confluence_token" :title="showTok.confluence_token ? '隐藏' : '显示'" tabindex="-1">{{ showTok.confluence_token ? '🙈' : '👁' }}</button></span></label>
       </div>
     </div></div>
 
@@ -361,7 +360,7 @@
       <label class="f"><span>地址</span><input v-model="settings.jenkins_url" placeholder="https://jenkins.example.com"></label>
       <div class="row">
         <label class="f grow"><span>账号</span><input v-model="settings.jenkins_user"></label>
-        <label class="f grow"><span>API Token</span><input :type="showTok ? 'text' : 'password'" v-model="settings.jenkins_token"></label>
+        <label class="f grow"><span>API Token</span><span class="pw"><input :type="showTok.jenkins_token ? 'text' : 'password'" v-model="settings.jenkins_token"><button type="button" class="eye" @click="showTok.jenkins_token=!showTok.jenkins_token" :title="showTok.jenkins_token ? '隐藏' : '显示'" tabindex="-1">{{ showTok.jenkins_token ? '🙈' : '👁' }}</button></span></label>
       </div>
       <label class="f"><span>Jenkins job 命名（{name} 会换成 GitLab 工程名；工程清单里单独填了 job 的优先）</span><input v-model="settings.jenkins_job_template" placeholder="k8s-compile-uat-{name}"></label>
       <div class="row">
