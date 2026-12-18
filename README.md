@@ -14,11 +14,13 @@
 
 ## 运行环境
 
-- Windows
+- Windows、macOS 或 Linux
 - Python 3.10 或更高版本
 - Git（仅用于版本管理）
 
 ## 安装
+
+启动脚本会自动检查依赖，缺了就自动安装，一般不用手动装。想提前装：
 
 ```
 pip install -r requirements.txt
@@ -26,7 +28,8 @@ pip install -r requirements.txt
 
 ## 启动
 
-- 双击 `start.bat`，或双击桌面的「发布助手」快捷方式。
+- **Windows**：双击 `start.bat`。想要桌面图标，运行一次 `powershell -ExecutionPolicy Bypass -File make_shortcut.ps1`，之后双击桌面的「发布助手」。
+- **macOS / Linux**：运行 `bash start.sh`，停止用 `bash start.sh stop`。
 - 服务启动后，浏览器打开 http://127.0.0.1:5010。
 - 首次使用，进「设置」填写 GitLab、Jenkins、Confluence 的地址和令牌。
 
@@ -34,7 +37,7 @@ pip install -r requirements.txt
 
 ## 数据位置
 
-- 数据库：`C:\Users\<用户>\.ship-assistant\ship.db`，位于项目目录之外。
+- 数据库：`C:\Users\<用户>\.ship-assistant\ship.db`（macOS / Linux 为 `~/.ship-assistant/ship.db`），位于项目目录之外。
 - 每日备份：同目录的 `backups` 文件夹，保留最近 7 份。
 - 日志：`C:\Users\<用户>\.ship-assistant\server.log`。
 
@@ -54,6 +57,7 @@ pytest tests
 | `static/` | 前端页面（单文件 Vue，无需构建） |
 | `tests/` | 单元与流程测试 |
 | `tools/` | 调试脚本和图标生成脚本 |
+| `start.bat` / `start.sh` | Windows 和 macOS / Linux 的启动脚本 |
 | `launcher.pyw` | 后台静默启动服务，等待就绪后打开页面 |
 | `loading.html` | 启动时显示的加载页 |
 | `make_shortcut.ps1` | 生成桌面快捷方式 |
