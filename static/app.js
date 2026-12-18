@@ -441,7 +441,7 @@ createApp({
       if (urlChanged) await this.fetchSql();   // read the SQL out of the design document right away
     },
     // ---------- SQL of the design document
-    sqlPending(t) { return !(t.targets || []).length || t.targets.some(g => !g.sql_done); },
+    sqlPending(t) { return (t.sql_count || 0) > 0 && (!(t.targets || []).length || t.targets.some(g => !g.sql_done)); },
     sqlN(kind) { return this.task.sqls.filter(s => s.kind === kind).length; },
     saveSqlStrip() { localStorage.setItem('sqlStrip', this.sqlStrip ? '1' : '0'); },
     sqlText(s) { return this.sqlStrip ? s.plain : s.sql; },
