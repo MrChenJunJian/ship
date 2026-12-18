@@ -400,8 +400,16 @@
         </tbody></table>
     </div></div>
 
-    <div class="card"><div class="hd"><span class="ico">📦</span><b>工程清单</b><span class="hint">类型按名称自动识别；合并先后在「合并关系」里设置</span></div><div class="bd">
-      <div class="syncbox">
+    <div class="card"><div class="hd clickable" @click="projOpen=!projOpen"><span class="chev" :class="{open: projOpen}">▸</span><span class="ico">📦</span><b>工程清单</b><span class="tag pri">共 {{ projects.length }} 个</span><span class="hint">类型按名称自动识别；合并先后在「合并关系」里设置</span><div class="grow"></div><button class="btn sm tog" @click.stop="projOpen=!projOpen">{{ projOpen ? '收起' : '展开' }}</button></div><div class="bd" v-if="projOpen">
+      <div class="pbar">
+        <div class="search"><span>🔍</span><input v-model="pq" @input="pshow=30" placeholder="搜索 名称 / GitLab 路径 / Jenkins job"><a v-if="pq" @click="pq=''" title="清空">✕</a></div>
+        <div class="grow"></div>
+        <button class="btn" :class="{pri: addOpen}" @click="addOpen=!addOpen">{{ addOpen ? '收起添加' : '＋ 添加工程' }}</button>
+      </div>
+      <div class="filters" style="margin:12px 0">
+        <button class="fpill" v-for="f in projTabs" :key="f.k" :class="{on: ptype===f.k}" @click="ptype=f.k;pshow=30">{{ f.t }} <b>{{ f.n }}</b></button>
+      </div>
+      <div class="syncbox" v-if="addOpen" style="margin-bottom:14px">
         <div class="row" style="align-items:flex-start">
           <label class="f grow" style="margin:0"><span>自动获取：GitLab 分组路径（一行一个，含子分组）</span>
             <textarea v-model="settings.gitlab_groups" rows="2" placeholder="例如：yofoto/biz"></textarea></label>
@@ -411,25 +419,38 @@
         <div class="hint" style="margin-top:6px">已有的不会重复添加；新建任务时也会自动同步一次。</div>
         <div class="hint" style="color:var(--ok)" v-if="syncMsg">{{ syncMsg }}</div>
         <div class="hint" style="color:var(--err)" v-for="e in syncErrs" :key="e">{{ e }}</div>
+        <div class="row" style="margin-top:14px;align-items:flex-start">
+          <textarea v-model="bulkText" rows="3" style="flex:1;min-width:320px" placeholder="手动批量添加，一行一个：GitLab路径 [Jenkins job，不写则按命名规则]&#10;group/biz-center-trade&#10;group/biz-mall-application"></textarea>
+          <button class="btn" @click="bulkAdd">批量添加</button>
+        </div>
       </div>
-      <table style="margin-top:14px"><thead><tr><th>名称</th><th>GitLab 路径</th><th>Jenkins job</th><th>类型</th><th title="纯依赖的工程：会合并，但不发布">依赖工程<br><span class="hint">只合并不发布</span></th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="p in projects" :key="p.id">
-            <td><input v-model="p.name" @change="saveProject(p)"></td>
-            <td><input v-model="p.gitlab_path" @change="saveProject(p)" style="width:100%"></td>
-            <td><input v-model="p.jenkins_job" @change="saveProject(p)" :placeholder="p.job_eff" style="width:100%"></td>
-            <td><select v-model="p.type" @change="saveProject(p)">
-              <option value="">自动（{{ p.type_label }}）</option>
-              <option value="common">公共组件</option><option value="bizcomp">业务组件</option><option value="center">业务中心</option><option value="other">其他</option><option value="appcomp">应用组件</option><option value="app">应用层</option>
-            </select></td>
-            <td style="text-align:center"><input type="checkbox" :checked="!!p.no_deploy" @change="p.no_deploy = $event.target.checked ? 1 : 0; saveProject(p)" title="勾上：只合并，不发布"></td>
-            <td><button class="icon" @click="delProject(p)">✕</button></td>
-          </tr>
-          <tr v-if="!projects.length"><td colspan="6" class="blank">还没有工程。填好分组后点「同步分组工程」，或在下面批量添加。</td></tr>
-        </tbody></table>
-      <div class="row" style="margin-top:12px;align-items:flex-start">
-        <textarea v-model="bulkText" rows="3" style="flex:1;min-width:320px" placeholder="手动批量添加，一行一个：GitLab路径 [Jenkins job，不写则按命名规则]&#10;group/biz-center-trade&#10;group/biz-mall-application"></textarea>
-        <button class="btn" @click="bulkAdd">批量添加</button>
+      <table class="ptable"><thead><tr><th>名称</th><th style="width:180px">类型</th><th style="width:110px" title="纯依赖的工程：会合并，但不发布">依赖工程 <span class="hint">只合并不发布</span></th><th style="width:130px"></th></tr></thead>
+        <tbody v-for="grp in projGroups" :key="grp.key">
+          <tr class="grp" @click="toggleGrp(grp.key)"><td colspan="4"><span class="chev" :class="{open: !pcollapsed[grp.key]}">▸</span> <b>{{ grp.label }}</b> <span class="tag">{{ grp.items.length }}</span></td></tr>
+          <template v-if="!pcollapsed[grp.key]">
+            <template v-for="p in grp.items" :key="p.id">
+              <tr>
+                <td><input v-model="p.name" @change="saveProject(p)"></td>
+                <td><select v-model="p.type" @change="saveProject(p)">
+                  <option value="">自动（{{ p.type_label }}）</option>
+                  <option value="common">公共组件</option><option value="bizcomp">业务组件</option><option value="center">业务中心</option><option value="other">其他</option><option value="appcomp">应用组件</option><option value="app">应用层</option>
+                </select></td>
+                <td style="text-align:center"><input type="checkbox" :checked="!!p.no_deploy" @change="p.no_deploy = $event.target.checked ? 1 : 0; saveProject(p)" title="勾上：只合并，不发布"></td>
+                <td class="acts"><button class="btn sm" @click="pedit = pedit===p.id ? 0 : p.id">{{ pedit===p.id ? '收起' : '编辑' }}</button><button class="icon" @click="delProject(p)" title="删除">✕</button></td>
+              </tr>
+              <tr class="pedit" v-if="pedit===p.id"><td colspan="4">
+                <div class="row">
+                  <label class="f grow" style="margin:0"><span>GitLab 路径</span><input v-model="p.gitlab_path" @change="saveProject(p)"></label>
+                  <label class="f grow" style="margin:0"><span>Jenkins job（空则按规则）</span><input v-model="p.jenkins_job" @change="saveProject(p)" :placeholder="p.job_eff"></label>
+                </div>
+              </td></tr>
+            </template>
+          </template>
+        </tbody>
+        <tbody v-if="!projGroups.length"><tr><td colspan="4" class="blank">{{ projects.length ? '没有符合条件的工程' : '还没有工程。点右上角「添加工程」同步分组或批量添加。' }}</td></tr></tbody>
+      </table>
+      <div style="text-align:center;margin-top:12px" v-if="!pq.trim() && projFiltered.length > pshow">
+        <button class="btn" @click="pshow += 30">显示更多（还有 {{ projFiltered.length - pshow }} 个）</button>
       </div>
     </div></div>
   </main>

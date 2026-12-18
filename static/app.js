@@ -39,11 +39,32 @@ createApp({
       blk: { list: [], sel: [], filter: '', drag: [], over: null, tid: null, custom: false, own: [] },
       cf: { open: false, title: '', msg: '', rows: [], notes: [], checks: [], ok: '确定', danger: false },
       toast: { msg: '', err: false, k: 0 }, testBusy: '', _toastT: null, timer: null,
+      projOpen: false, pq: '', ptype: 'all', pcollapsed: {}, pshow: 30, pedit: 0, addOpen: false,
       menu: '', openMsg: {}, hidT: [], hidG: [], lgAuto: true, lgErr: false, showTok: false, prevRun: {}, _lastFocus: null,
       theme: localStorage.getItem('shipTheme') || 'auto', flt: 'all', motion: localStorage.getItem('shipMotion') !== 'off', loaded: false, showTop: false,
     };
   },
   computed: {
+    projTabs() {
+      const m = {};
+      for (const p of this.projects) (m[p.type_label] = m[p.type_label] || { k: p.type_label, t: p.type_label, rank: p.rank, n: 0 }).n++;
+      const dep = this.projects.filter(p => p.no_deploy).length;
+      return [{ k: 'all', t: '全部', n: this.projects.length }, ...Object.values(m).sort((a, b) => a.rank - b.rank), ...(dep ? [{ k: '__dep', t: '依赖工程', n: dep }] : [])];
+    },
+    projFiltered() {
+      const ws = this.pq.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      return this.projects.filter(p => {
+        if (this.ptype === '__dep' ? !p.no_deploy : (this.ptype !== 'all' && p.type_label !== this.ptype)) return false;
+        const s = `${p.name} ${p.gitlab_path} ${p.jenkins_job || ''}`.toLowerCase();
+        return ws.every(w => s.includes(w));
+      });
+    },
+    projGroups() {
+      const list = this.pq.trim() ? this.projFiltered : this.projFiltered.slice(0, this.pshow);
+      const m = {};
+      for (const p of list) (m[p.rank + '|' + p.type_label] = m[p.rank + '|' + p.type_label] || { key: p.rank + '|' + p.type_label, label: p.type_label, items: [] }).items.push(p);
+      return Object.keys(m).sort().map(k => m[k]);
+    },
     lgItemsLen() { return this.lgView.length; },
     lgView() { return this.lgErr ? this.lg.items.filter(l => l.level === 'error') : this.lg.items; },
     anyModal() { return !!(this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.am); },
@@ -189,6 +210,7 @@ createApp({
       const t = setTimeout(async () => { try { await doIt(); } catch (e) { show(); } }, 5000);
       this.say(msg, false, { t: '撤销', fn: () => { clearTimeout(t); show(); this.toast.msg = ''; } }, 5000);
     },
+    toggleGrp(k) { this.pcollapsed = { ...this.pcollapsed, [k]: !this.pcollapsed[k] }; },
     toggleMenu(k) { this.menu = this.menu === k ? '' : k; },
     toggleMsg(k) { this.openMsg = { ...this.openMsg, [k]: !this.openMsg[k] }; },
     // a long failure text -> one short line; the full text and links open on click

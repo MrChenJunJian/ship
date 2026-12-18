@@ -407,6 +407,9 @@ tbody tr:hover .acts .btn{border-color:color-mix(in srgb,var(--pri) 35%,var(--li
 .tgt{overflow:visible}.tgt>.hd{border-radius:calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0}.tgt>.ft{border-radius:0 0 calc(var(--r) - 1px) calc(var(--r) - 1px)}
 
 
+/* the header card must sit above the cards below it, or its dropdown is covered */
+.bar.head{position:relative;z-index:30}
+.card.tgt{position:relative;z-index:1}
 /* dropdown menu */
 .dd{position:relative;display:inline-block}
 .ddm{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:160px;padding:6px;border-radius:12px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow-h);text-align:left;animation:pop .16s var(--ease)}
@@ -422,6 +425,19 @@ tbody tr:hover .acts .btn{border-color:color-mix(in srgb,var(--pri) 35%,var(--li
 .detail a{display:block;margin-top:4px;word-break:break-all}
 .failline{margin-top:10px;padding:5px 10px;border-radius:8px;background:var(--err-bg);color:var(--err);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .msg .detail{max-width:340px}
+
+/* settings: project list */
+.pbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pbar .search{min-width:340px}
+.ptable thead th{position:sticky;top:60px;z-index:2}
+.ptable tr.grp{cursor:pointer;user-select:none}
+.ptable tr.grp td{background:var(--soft);padding:7px 12px;color:var(--sub);border-bottom:1px solid var(--line)}
+.ptable tr.grp:hover td{background:var(--pri-bg)}
+.ptable tr.grp b{color:var(--text)}
+.ptable tr.pedit td{background:var(--soft)}
+.ptable td input,.ptable td select{width:100%}
+.ptable td input[type=checkbox]{width:16px}
+.ptable .acts{display:flex;gap:6px;justify-content:flex-end;align-items:center}
 
 /* toast action */
 .toast .tact{margin-left:8px;border:1px solid rgba(255,255,255,.5);background:transparent;color:#fff;border-radius:8px;padding:2px 12px;font-weight:600}
