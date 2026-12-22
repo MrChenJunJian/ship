@@ -110,6 +110,18 @@ CREATE TABLE IF NOT EXISTS logs (
   msg TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_logs_target ON logs(target_id, id);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  kind TEXT NOT NULL DEFAULT 'done',
+  mode TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  brief TEXT NOT NULL DEFAULT '',
+  task_id INTEGER,
+  target_id INTEGER,
+  detail TEXT NOT NULL DEFAULT '{}',
+  is_read INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS task_sqls (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id INTEGER NOT NULL,
@@ -124,6 +136,7 @@ CREATE INDEX IF NOT EXISTS ix_sqls_task ON task_sqls(task_id, ord);
 # columns added after the first release: (table, column, definition)
 MIGRATIONS = [
     ("projects", "no_deploy", "INTEGER NOT NULL DEFAULT 0"),
+    ("targets", "run_mode", "TEXT NOT NULL DEFAULT ''"),  # merge | deploy | all: what the last run did
     ("tasks", "design_url", "TEXT NOT NULL DEFAULT ''"),
     ("tasks", "merge_order", "TEXT NOT NULL DEFAULT ''"),  # this task's own merge order (JSON); '' = follow the global one
     ("tasks", "sql_title", "TEXT NOT NULL DEFAULT ''"),
@@ -152,6 +165,7 @@ DEFAULT_SETTINGS = {
     "confluence_token": "",
     "artifact_regex": "",
     "verify_ssl": "0",
+    "notify_mode": "system",  # when a merge/deploy run ends: system (desktop) | browser (page) | off
 }
 
 

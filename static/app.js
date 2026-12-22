@@ -40,7 +40,7 @@ createApp({
       cf: { open: false, title: '', msg: '', rows: [], notes: [], checks: [], ok: '确定', danger: false },
       toast: { msg: '', err: false, k: 0 }, testBusy: '', _toastT: null, timer: null,
       projOpen: false, pq: '', ptype: 'all', pcollapsed: {}, pshow: 30, pedit: 0, addOpen: false,
-      menu: '', openMsg: {}, hidT: [], hidG: [], lgAuto: true, lgErr: false, showTok: { gitlab_token: false, confluence_token: false, jenkins_token: false }, prevRun: {}, _lastFocus: null,
+      menu: '', openMsg: {}, hidT: [], hidG: [], lgAuto: true, lgErr: false, showTok: { gitlab_token: false, confluence_token: false, jenkins_token: false }, prevRun: {}, notifyMode: 'system', unread: 0, msgs: [], msgTotal: 0, msgFlt: 'all', md: { open: false, m: null }, _lastFocus: null,
       theme: localStorage.getItem('shipTheme') || 'auto', flt: 'all', motion: localStorage.getItem('shipMotion') !== 'off', loaded: false, showTop: false,
     };
   },
@@ -67,7 +67,19 @@ createApp({
     },
     lgItemsLen() { return this.lgView.length; },
     lgView() { return this.lgErr ? this.lg.items.filter(l => l.level === 'error') : this.lg.items; },
-    anyModal() { return !!(this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.am); },
+    anyModal() { return !!(this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.md.open || this.am); },
+    msgList() { return this.msgs.filter(m => this.msgFlt === 'unread' ? !m.is_read : this.msgFlt === 'failed' ? m.kind === 'failed' : true); },
+    // group by day, newest first: 今天 / 昨天 / 日期
+    msgGroups() {
+      const pad = n => String(n).padStart(2, '0'), ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      const now = new Date(), today = ymd(now), yest = ymd(new Date(now.getTime() - 864e5)), g = [];
+      for (const m of this.msgList) {
+        const day = (m.created_at || '').slice(0, 10);
+        if (!g.length || g[g.length - 1].day !== day) g.push({ day, label: day === today ? '今天' : day === yest ? '昨天' : day, items: [] });
+        g[g.length - 1].items.push(m);
+      }
+      return g;
+    },
     themeIcon() { return { auto: '🖥️', light: '☀️', dark: '🌙' }[this.theme]; },
     themeLabel() { return { auto: '跟随系统', light: '浅色', dark: '深色' }[this.theme]; },
     filterDefs() {
@@ -140,6 +152,7 @@ createApp({
     this.$watch('lgItemsLen', () => { if (this.lgAuto) this.$nextTick(() => { const b = this.$refs.logbox; if (b) b.scrollTop = b.scrollHeight; }); });
     window.addEventListener('scroll', () => { this.showTop = window.scrollY > 500; }, { passive: true });
     await this.loadCommon();
+    try { this.notifyMode = (await api('GET', '/api/settings')).notify_mode || 'system'; } catch (e) { /* default */ }
     await this.loadTasks();
     this.loaded = true;
     this.timer = setInterval(() => this.tick(), 2000);
@@ -179,7 +192,7 @@ createApp({
     onKey(e) {
       if (e.key === 'Escape') {
         if (this.cf.open) return this.cfDone(false);
-        for (const k of ['gm', 'sp', 'pm', 'tm']) if (this[k].open) return (this[k].open = false);
+        for (const k of ['md', 'gm', 'sp', 'pm', 'tm']) if (this[k].open) return (this[k].open = false);
         if (this.am) return (this.am = false);
         return;
       }
@@ -194,7 +207,7 @@ createApp({
         return;
       }
       const el = e.target, typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el && el.isContentEditable);
-      if (typing || e.ctrlKey || e.metaKey || e.altKey || this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.am) return;
+      if (typing || e.ctrlKey || e.metaKey || e.altKey || this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.md.open || this.am) return;
       if (this.view === 'tasks' && e.key === '/') { e.preventDefault(); const q = document.getElementById('q'); if (q) q.focus(); }
       else if (this.view === 'tasks' && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); this.openTask(); }
     },
@@ -260,12 +273,13 @@ createApp({
     selTarget(g) { this.curGid = g.id; localStorage.setItem('shipEnv', g.label); },
     shownTargets() { return ((this.task && this.task.targets) || []).filter(g => g.id === this.curGid); },
     async tick() {
+      this.pollMsgs();
       try {
         if (this.view === 'task' && this.task) {
           await this.loadTask();
           if (this.lg.open) await this.loadLogs();
           this.watchRuns(this.task.targets, this.task.req_name);
-        } else if (this.view === 'tasks') { await this.loadTasks(); this.watchRuns(this.tasks.flatMap(t => t.targets.map(g => ({ ...g, _t: t.req_name })))); }
+        } else if (this.view === 'tasks') { await this.loadTasks(); this.watchRuns(this.tasks.flatMap(t => t.targets.map(g => ({ ...g, _t: t.req_name, _tid: t.id })))); }
         else document.title = '发布助手';
       } catch (e) { /* polling errors are silent */ }
     },
@@ -276,8 +290,10 @@ createApp({
         const prev = this.prevRun[g.id];
         if (prev === 'running' && g.run_state !== 'running') {
           const who = `「${g._t || name || ''} ${g.label}」`;
-          if (g.run_state === 'done') this.say(`${who}已完成`);
-          else if (g.run_state === 'failed') this.say(`${who}已中止：${this.brief(g.run_msg)}`, true);
+          const verb = { merge: '合并', deploy: '发布' }[g.run_mode] || '合并发布';
+          const tid = g._tid || (this.task && this.task.id);
+          if (g.run_state === 'done') { this.say(`${who}已完成`); this.browserNotify(`${verb}完成`, `${who}${this.brief(g.run_msg)}`, tid); }
+          else if (g.run_state === 'failed') { this.say(`${who}已中止：${this.brief(g.run_msg)}`, true); this.browserNotify(`${verb}中止`, `${who}${this.brief(g.run_msg)}`, tid); }
         }
         this.prevRun[g.id] = g.run_state;
         if (g.run_state === 'running') { running++; done += (g.merged || 0) + (g.built || 0); all += (g.merge_total || 0) + (g.build_total || 0); }
@@ -297,6 +313,7 @@ createApp({
         const bs = await api('GET', '/api/blocks');
         this.blk = { list: bs.map(b => ({ name: b.name, ids: b.project_ids })), sel: [], filter: '', drag: [], over: null, tid: null, custom: false, own: [] };
       }
+      if (v === 'messages') await this.loadMessages();
       if (v === 'settings') {
         this.settings = await api('GET', '/api/settings'); this.testRes = {};
         await this.loadCommon();
@@ -307,6 +324,43 @@ createApp({
       this.curGid = null; this.sqlOpen = false; this.pickTarget();
       await this.loadCommon();
       this.view = 'task'; location.hash = '#task=' + id;
+    },
+
+    // ---------- message log
+    async pollMsgs() {
+      try {
+        if (this.view === 'messages') { if (!this.md.open) await this.loadMessages(); }
+        else this.unread = (await api('GET', '/api/messages/unread')).unread;
+      } catch (e) { /* silent */ }
+    },
+    async loadMessages() { const r = await api('GET', '/api/messages?limit=200'); this.msgs = r.items; this.msgTotal = r.total; this.unread = r.unread; },
+    async showMsg(m) {
+      try {
+        const d = await api('GET', '/api/messages/' + m.id);
+        if (!m.is_read) { m.is_read = 1; this.unread = Math.max(0, this.unread - 1); }
+        this.md = { open: true, m: d };
+      } catch (e) { this.say(e.message, true); await this.loadMessages(); }
+    },
+    async readAllMsgs() { await this.call('POST', '/api/messages/read', null, '已全部标为已读'); await this.loadMessages(); },
+    async clearMsgs() {
+      if (!await this.ask({ title: '清空消息记录', msg: `删除全部 ${this.msgTotal} 条消息记录？`, ok: '清空', danger: true })) return;
+      await this.call('DELETE', '/api/messages', null, '已清空'); await this.loadMessages();
+    },
+    async delMsg(m) { this.md.open = false; await this.call('DELETE', '/api/messages/' + m.id, null, '已删除'); await this.loadMessages(); },
+    openMsgTask(m) { this.md.open = false; this.openDetail(m.task_id).catch(e => this.say(e.message, true)); },
+    hm(t) { return (t || '').slice(11, 16); },
+    dur(s) { s = s || 0; return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`; },
+    modeLabel(m) { return { merge: '只合并', deploy: '只发布', all: '合并并发布' }[m] || m; },
+    // detail view: what was merged / what was published, failures first
+    mergeRows(m) {
+      const d = (m && m.detail) || {};
+      if (d.mode === 'deploy') return [];
+      return (d.projects || []).filter(p => p.merge_state !== 'no_source').sort((a, b) => BAD.includes(b.merge_state) - BAD.includes(a.merge_state));
+    },
+    buildRows(m) {
+      const d = (m && m.detail) || {};
+      if (d.mode === 'merge') return [];
+      return (d.projects || []).filter(p => !p.no_deploy).sort((a, b) => (b.build_state === 'failed') - (a.build_state === 'failed'));
     },
 
     // ---------- merge blocks
@@ -711,7 +765,29 @@ createApp({
     },
 
     // ---------- settings
-    async saveSettings() { await this.call('PUT', '/api/settings', this.settings, '已保存'); this.settings = await api('GET', '/api/settings'); },
+    async saveSettings() { await this.call('PUT', '/api/settings', this.settings, '已保存'); this.settings = await api('GET', '/api/settings'); this.notifyMode = this.settings.notify_mode || 'system'; },
+    // browser notification: only when this page is in the background (the in-page toast covers the foreground)
+    browserNotify(title, body, tid) {
+      if (this.notifyMode !== 'browser' || !('Notification' in window) || Notification.permission !== 'granted') return;
+      if (!document.hidden && document.hasFocus()) return;
+      try { const n = new Notification(title, { body, tag: 'ship-' + tid }); n.onclick = () => { window.focus(); n.close(); if (tid) this.openDetail(tid); }; } catch (e) { /* not allowed here */ }
+    },
+    async pickNotify(m) {
+      this.settings.notify_mode = m;
+      if (m !== 'browser') return;
+      if (!('Notification' in window)) return this.say('这个浏览器不支持通知', true);
+      if (Notification.permission === 'default') await Notification.requestPermission();
+      if (Notification.permission === 'denied') this.say('浏览器已禁止本站通知：点地址栏左边的图标，把「通知」改成允许', true);
+    },
+    async testNotify() {
+      await this.saveSettings();
+      if (this.notifyMode === 'off') return this.say('通知已关闭', true);
+      if (this.notifyMode === 'browser') {
+        if (!('Notification' in window) || Notification.permission !== 'granted') return this.say('浏览器还没有允许通知，请重新点一次「浏览器通知」，并在弹窗里选允许', true);
+        new Notification('发布助手', { body: '这是一条测试通知，能看到说明通知可用' });
+        return this.say('测试通知已发出，请看系统右下角或右上角');
+      }
+      this.testBusy = 'notify'; try { const r = await api('POST', '/api/settings/notify-test'); this.say(r.ok ? '测试通知已发出，请看系统右下角或右上角' : '发送失败：' + r.msg, !r.ok); } catch (e) { this.say(e.message, true); } this.testBusy = ''; },
     async testConn(only) { await this.saveSettings(); this.testBusy = only; const { [only]: _x, ...rest } = this.testRes || {}; this.testRes = rest; this.say('测试中…'); try { const r = await api('POST', '/api/settings/test?only=' + only); this.testRes = { ...this.testRes, ...r }; } catch (e) { this.say(e.message, true); } this.testBusy = ''; },
     async probe() { try { this.probeRes = await api('GET', '/api/jenkins/params?job=' + encodeURIComponent(this.probeJob)); if (!this.probeRes.length) this.say('这个 job 没有参数'); } catch (e) { this.say(e.message, true); } },
     preview(t) {

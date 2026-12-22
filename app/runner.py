@@ -3,7 +3,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import blocks, db, rules
+from . import blocks, db, messages, notify, rules
 from .gitlab import GitLab, GitLabError
 from .jenkins import Jenkins, JenkinsError
 
@@ -153,11 +153,14 @@ class Runner(threading.Thread):
     def run(self):
         try:
             self.set_target("running", "运行中")
+            self.t0, self.started_at = time.time(), messages.now()
+            db.run("UPDATE targets SET run_mode=? WHERE id=?", (self.mode, self.tid))
             self.t = db.q1("SELECT * FROM targets WHERE id=?", (self.tid,))
             self.task = db.q1("SELECT * FROM tasks WHERE id=?", (self.t["task_id"],))
             self.execute()
             self.set_target("done", self.final_msg)
             self.log(self.final_msg, "ok")
+            self.tell(True, self.final_msg)
         except Stop:
             self.clear_transient()
             self.set_target("stopped", "已停止，可以点按钮继续")
@@ -169,12 +172,15 @@ class Runner(threading.Thread):
         except Halt as e:
             self.set_target("failed", str(e))
             self.log(str(e), "error")
+            self.tell(False, str(e))
         except (GitLabError, JenkinsError) as e:
             self.set_target("failed", str(e))
             self.log(str(e), "error")
+            self.tell(False, str(e))
         except Exception as e:  # noqa: BLE001
             self.set_target("failed", f"内部错误: {e}")
             self.log(f"内部错误: {e!r}", "error")
+            self.tell(False, f"内部错误: {e}")
         finally:
             with self._xlock:
                 self._xclosed = True
@@ -182,6 +188,30 @@ class Runner(threading.Thread):
             with _reg_lock:
                 if RUNNERS.get(self.tid) is self:
                     RUNNERS.pop(self.tid, None)
+
+    def tell(self, ok, msg):
+        """Desktop notification when the run ends by itself (a stop or cancel was the user's own doing)."""
+        what = {"merge": "合并", "deploy": "发布"}.get(self.mode, "合并发布")
+        task, t = getattr(self, "task", None) or {}, getattr(self, "t", None) or {}
+        who = " ".join(x for x in (task.get("req_name") or task.get("req_no"), t.get("label")) if x)
+        title = f"{what}完成" if ok else f"{what}中止"
+        try:  # the message log keeps every ending, whatever the notification setting says
+            rows = [r for r in self.selected(rows_of(self.tid))]
+            projects = messages.project_rows(rows)
+            t0 = getattr(self, "t0", time.time())
+            messages.add(
+                "done" if ok else "failed", self.mode, title, messages.brief_of(ok, self.mode, msg, projects),
+                task.get("id"), self.tid,
+                {
+                    "task": {k: task.get(k, "") for k in ("id", "req_no", "req_name", "source_branch")},
+                    "target": {k: t.get(k, "") for k in ("id", "label", "target_branch", "jenkins_env")},
+                    "mode": self.mode, "msg": msg, "started_at": getattr(self, "started_at", ""),
+                    "finished_at": messages.now(), "seconds": int(time.time() - t0), "projects": projects,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        notify.notify(title, f"{who}：{msg}" if who else msg)
 
     def clear_transient(self):
         """After a stop, rows must not keep showing 'in progress'."""

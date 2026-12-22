@@ -21,6 +21,7 @@
     </nav>
     <div class="tools">
       <span class="hint" v-if="view==='tasks'"><span class="kbd">/</span> 搜索 · <span class="kbd">N</span> 新建</span>
+      <button class="themebtn bell" :class="{on: view==='messages'}" @click="go('messages')" :title="unread ? unread + ' 条未读消息' : '消息记录'">🔔<span class="dot" v-if="unread">{{ unread > 99 ? '99+' : unread }}</span></button>
       <button class="themebtn motionbtn" :class="{off: !motion}" @click="toggleMotion" :title="motion ? '动画：开（点击关闭）' : '动画：关（点击开启）'">✨</button>
       <button class="themebtn" @click="cycleTheme" :title="'主题：' + themeLabel + '（点击切换）'">{{ themeIcon }}</button>
     </div>
@@ -336,6 +337,30 @@
     </div>
   </main>
 
+  <!-- ===================== 消息记录 ===================== -->
+  <main class="wrap narrow" v-if="view==='messages'">
+    <div class="bar"><div><h2>消息记录</h2><div class="sub">每次合并或发布结束都会记一条，点一条看详细内容。最多保留最近 500 条</div></div><div class="grow"></div>
+      <button class="btn" @click="readAllMsgs" :disabled="!unread">全部已读</button>
+      <button class="btn danger" @click="clearMsgs" :disabled="!msgTotal">清空</button>
+    </div>
+    <div class="flt" v-if="msgTotal">
+      <button :class="{on: msgFlt==='all'}" @click="msgFlt='all'">全部 <i>{{ msgs.length }}</i></button>
+      <button :class="{on: msgFlt==='unread'}" @click="msgFlt='unread'">未读 <i>{{ msgs.filter(m => !m.is_read).length }}</i></button>
+      <button :class="{on: msgFlt==='failed'}" @click="msgFlt='failed'">中止 <i>{{ msgs.filter(m => m.kind==='failed').length }}</i></button>
+    </div>
+    <div class="blank" v-if="!msgList.length"><div class="big">🔔</div><div>{{ msgTotal ? '没有符合条件的消息' : '还没有消息' }}</div><div class="hint">合并或发布结束后，这里会出现记录</div></div>
+    <div class="msgday" v-for="gp in msgGroups" :key="gp.day">
+      <div class="dl">{{ gp.label }}<span class="hint" v-if="gp.label!==gp.day">{{ gp.day }}</span></div>
+      <div class="card msgs">
+        <div class="msgrow" :class="{unread: !m.is_read, bad: m.kind==='failed'}" v-for="m in gp.items" :key="m.id" @click="showMsg(m)" tabindex="0" @keydown.enter="showMsg(m)">
+          <span class="badge" :class="m.kind==='done' ? 'green' : 'red'">{{ m.title }}</span>
+          <div class="mid"><b>{{ m.req_name || '（任务已删除）' }}</b><span class="tag" v-if="m.label">{{ m.label }}</span><div class="hint ell">{{ m.brief }}</div></div>
+          <span class="tm">{{ hm(m.created_at) }}</span><span class="chev">›</span>
+        </div>
+      </div>
+    </div>
+  </main>
+
   <!-- ===================== 设置 ===================== -->
   <main class="wrap narrow" v-if="view==='settings' && settings">
     <div class="bar"><div><h2>设置</h2><div class="sub">保存在本机，Token 默认隐藏，点输入框右边的小眼睛可查看</div></div><div class="grow"></div>
@@ -376,6 +401,13 @@
       </div>
       <table v-if="probeRes.length" style="margin-top:8px"><thead><tr><th>参数名</th><th>类型</th><th>默认值</th><th>可选值</th></tr></thead>
         <tbody><tr v-for="p in probeRes" :key="p.name"><td><code>{{ p.name }}</code></td><td>{{ p.type }}</td><td>{{ p.default }}</td><td class="hint">{{ (p.choices||[]).join(' / ') }}</td></tr></tbody></table>
+    </div></div>
+
+    <div class="card"><div class="hd"><span class="ico">🔔</span><b>通知</b><span class="hint">合并或发布结束时，弹出系统桌面通知</span><div class="grow"></div><button class="btn sm" :disabled="!!testBusy" @click="testNotify">{{ testBusy==='notify' ? '发送中…' : '发送测试通知' }}</button></div><div class="bd">
+      <label class="hint check"><input type="radio" name="nm" :checked="settings.notify_mode==='system'" @change="pickNotify('system')"> <b>系统通知</b>：用电脑自带的通知，页面关掉也会弹。Windows、macOS、Linux 都支持</label>
+      <label class="hint check"><input type="radio" name="nm" :checked="settings.notify_mode==='browser'" @change="pickNotify('browser')"> <b>浏览器通知</b>：只在页面开着、但在别的标签或窗口时弹，点通知会回到对应任务。第一次要点「允许」</label>
+      <label class="hint check"><input type="radio" name="nm" :checked="settings.notify_mode==='off'" @change="pickNotify('off')"> <b>不通知</b></label>
+      <div class="hint" style="margin-top:6px">选完点右上角「保存」。Linux 的系统通知需要 notify-send（Debian/Ubuntu：sudo apt install libnotify-bin）。你自己点「停止」不会通知。</div>
     </div></div>
 
     <div class="card"><div class="hd"><span class="ico">🎯</span><b>发布环境</b><span class="hint">任务里点一下就能套用；分支里的日期用 {YYYY}.{MM}.{DD}</span></div><div class="bd">
@@ -554,6 +586,41 @@
     </div>
   </div>
   <!-- ===================== 弹窗：发布目标 ===================== -->
+  <!-- ===================== 弹窗：消息详情 ===================== -->
+  <div class="mask" v-if="md.open && md.m" @mousedown.self="md.open=false">
+    <div class="modal" style="max-width:780px">
+      <div class="hd"><span>{{ md.m.title }}</span><span class="badge" :class="md.m.kind==='done' ? 'green' : 'red'" style="margin-left:10px">{{ md.m.kind==='done' ? '成功' : '失败' }}</span></div>
+      <div class="bd">
+        <div class="mgrid">
+          <span>时间</span><b>{{ md.m.detail.started_at }} → {{ (md.m.detail.finished_at || '').slice(11) }}，用时 {{ dur(md.m.detail.seconds) }}</b>
+          <span>需求</span><b>{{ [md.m.detail.task.req_no, md.m.detail.task.req_name].filter(Boolean).join(' ') || '—' }}</b>
+          <span>发布环境</span><b>{{ md.m.detail.target.label }}<span class="hint">　合并到 {{ md.m.detail.target.target_branch }}　·　Jenkins 环境 {{ md.m.detail.target.jenkins_env || '—' }}</span></b>
+          <span>开发分支</span><b>{{ md.m.detail.task.source_branch || '—' }}</b>
+          <span>操作</span><b>{{ modeLabel(md.m.detail.mode) }}</b>
+          <span>结果</span><b :class="md.m.kind==='failed' ? 'errtx' : ''">{{ md.m.detail.msg }}</b>
+        </div>
+        <div class="msec" v-if="mergeRows(md.m).length">
+          <h4>合并工程 <span class="hint">{{ mergeRows(md.m).length }} 个 · 已合并 {{ mergeRows(md.m).filter(p => p.merge_state==='done').length }}</span></h4>
+          <table><thead><tr><th>工程</th><th>结果</th><th>说明</th></tr></thead><tbody>
+            <tr v-for="p in mergeRows(md.m)" :key="'m'+p.name"><td><b>{{ p.name }}</b></td>
+              <td><a v-if="p.mr_url" class="badge link" :class="mergeBadge(p.merge_state).c" :href="p.mr_url" target="_blank" title="打开 GitLab 的 MR">{{ mergeBadge(p.merge_state).t }}</a><span v-else class="badge" :class="mergeBadge(p.merge_state).c">{{ mergeBadge(p.merge_state).t }}</span></td>
+              <td class="hint">{{ p.merge_msg }}</td></tr>
+          </tbody></table>
+        </div>
+        <div class="msec" v-if="buildRows(md.m).length">
+          <h4>发布工程 <span class="hint">{{ buildRows(md.m).length }} 个 · 已发布 {{ buildRows(md.m).filter(p => p.build_state==='success').length }}</span></h4>
+          <table><thead><tr><th>工程</th><th>结果</th><th>构建</th><th>制品</th></tr></thead><tbody>
+            <tr v-for="p in buildRows(md.m)" :key="'b'+p.name"><td><b>{{ p.name }}</b></td>
+              <td><span class="badge" :class="buildBadge(p.build_state).c">{{ buildBadge(p.build_state).t }}</span><div class="hint" v-if="p.build_state==='failed' && p.build_msg">{{ p.build_msg }}</div></td>
+              <td><a v-if="p.build_url" :href="p.build_url" target="_blank">{{ p.build_no ? '#' + p.build_no : '打开' }}</a><span v-else class="hint">—</span></td>
+              <td class="hint">{{ p.artifact || '—' }}</td></tr>
+          </tbody></table>
+        </div>
+      </div>
+      <div class="ft"><button class="btn danger" @click="delMsg(md.m)">删除这条</button><div class="grow"></div><button class="btn" :class="{pri: !md.m.task_exists}" @click="md.open=false">关闭</button><button class="btn pri" v-if="md.m.task_exists" @click="openMsgTask(md.m)">打开任务</button></div>
+    </div>
+  </div>
+
   <!-- ===================== 弹窗：选择要添加的发布目标 ===================== -->
   <div class="mask" v-if="am" @mousedown.self="am=false" @keydown.esc="am=false">
     <div class="modal" style="max-width:460px">

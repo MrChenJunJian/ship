@@ -470,3 +470,37 @@ label.f>span.pw{margin:0;font-size:inherit;color:inherit;font-weight:inherit}
 
 /* top bar stays above cards */
 .top{z-index:35}
+
+/* message log */
+.bell{position:relative}
+.bell.on{color:var(--pri);border-color:var(--pri)}
+.bell:hover{transform:none}
+.bell .dot{position:absolute;top:-4px;right:-4px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--err);color:#fff;font-size:11px;font-weight:700;line-height:17px;text-align:center;box-sizing:border-box}
+.flt{display:flex;gap:8px;margin:-6px 0 14px;flex-wrap:wrap}
+.flt button{border:1px solid var(--line);background:var(--card);color:var(--sub);border-radius:999px;padding:3px 12px;font-size:12.5px;cursor:pointer}
+.flt button i{font-style:normal;opacity:.7;margin-left:2px}
+.flt button.on{background:var(--pri-bg);border-color:var(--pri);color:var(--pri);font-weight:600}
+.msgday{margin-bottom:6px}
+.msgday .dl{font-weight:700;font-size:13px;margin:12px 4px 8px;display:flex;gap:8px;align-items:baseline}
+.card.msgs{margin-bottom:10px}
+.msgrow{display:flex;align-items:center;gap:14px;padding:12px 18px;border-top:1px solid var(--line);cursor:pointer;position:relative;transition:background .12s}
+.msgrow:first-child{border-top:0}
+.msgrow:hover,.msgrow:focus-visible{background:color-mix(in srgb,var(--pri-bg) 45%,transparent);outline:0}
+.msgrow .badge{flex:0 0 auto;min-width:116px;justify-content:center}
+.msgrow .mid{flex:1;min-width:0}
+.msgrow .mid b{margin-right:8px}
+.msgrow .ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.msgrow .tm{color:var(--sub);font-size:12.5px;font-variant-numeric:tabular-nums}
+.msgrow .chev{color:var(--sub);font-size:18px}
+.msgrow.unread::before{content:"";position:absolute;left:6px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--pri)}
+.msgrow.unread .mid b{font-weight:700}
+.msgrow:not(.unread) .mid b{font-weight:500}
+.mgrid{display:grid;grid-template-columns:76px 1fr;gap:8px 12px;font-size:13.5px;margin-bottom:6px}
+.mgrid>span{color:var(--sub)}
+.mgrid .errtx{color:var(--err)}
+.msec{margin-top:18px}
+.msec h4{margin:0 0 8px;font-size:14px;display:flex;gap:10px;align-items:baseline}
+.msec table{width:100%}
+.msec td,.msec th{vertical-align:top}
+.modal .bd{max-height:calc(100vh - 220px);overflow:auto}
+@media (max-width:760px){.msgrow .badge{min-width:0}.mgrid{grid-template-columns:64px 1fr}}

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import requests
@@ -6,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import blocks, db, design, rules, runner, sqlx
+from . import blocks, db, design, notify, rules, runner, sqlx
 from .confluence import Confluence, ConfluenceError, page_link
 from .gitlab import GitLab, GitLabError
 from .jenkins import Jenkins, JenkinsError, localize
@@ -52,6 +53,68 @@ def put_settings(body: dict):
     body = {k: v for k, v in body.items() if not (k in SECRETS and v == MASK)}
     db.save_settings(body)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- message log
+@app.get("/api/messages")
+def list_messages(limit: int = 100, offset: int = 0):
+    items = db.q(
+        "SELECT id, created_at, kind, mode, title, brief, task_id, target_id, is_read, detail FROM messages ORDER BY id DESC LIMIT ? OFFSET ?",
+        (max(1, min(limit, 500)), max(0, offset)),
+    )
+    for m in items:  # the env label is what people look for in the list
+        try:
+            j = json.loads(m.pop("detail"))
+        except ValueError:
+            j = {}
+        m["req_name"] = (j.get("task") or {}).get("req_name", "")
+        m["label"] = (j.get("target") or {}).get("label", "")
+    total = db.q1("SELECT COUNT(*) n FROM messages")["n"]
+    return {"items": items, "total": total, "unread": db.q1("SELECT COUNT(*) n FROM messages WHERE is_read=0")["n"]}
+
+
+@app.get("/api/messages/unread")
+def unread_messages():
+    return {"unread": db.q1("SELECT COUNT(*) n FROM messages WHERE is_read=0")["n"]}
+
+
+@app.post("/api/messages/read")
+def read_all_messages():
+    db.run("UPDATE messages SET is_read=1 WHERE is_read=0")
+    return {"ok": True}
+
+
+@app.delete("/api/messages")
+def clear_messages():
+    db.run("DELETE FROM messages")
+    return {"ok": True}
+
+
+@app.get("/api/messages/{mid}")
+def get_message(mid: int):
+    m = db.q1("SELECT * FROM messages WHERE id=?", (mid,))
+    if not m:
+        raise HTTPException(404, "消息不存在")
+    db.run("UPDATE messages SET is_read=1 WHERE id=?", (mid,))
+    try:
+        m["detail"] = json.loads(m["detail"])
+    except ValueError:
+        m["detail"] = {}
+    m["is_read"] = 1
+    m["task_exists"] = bool(m["task_id"] and db.q1("SELECT id FROM tasks WHERE id=?", (m["task_id"],)))
+    return m
+
+
+@app.delete("/api/messages/{mid}")
+def del_message(mid: int):
+    db.run("DELETE FROM messages WHERE id=?", (mid,))
+    return {"ok": True}
+
+
+@app.post("/api/settings/notify-test")
+def notify_test():
+    ok, msg = notify.send("发布助手", "这是一条测试通知，能看到说明通知可用")
+    return {"ok": ok, "msg": msg}
 
 
 @app.post("/api/settings/test")
@@ -383,7 +446,7 @@ def list_tasks(archived: int = 0, q: str = "", limit: int = 30, offset: int = 0)
         marks = ",".join("?" * len(items))
         ids = [t["id"] for t in items]
         counts = {r["task_id"]: r["n"] for r in db.q(f"SELECT task_id, COUNT(*) n FROM task_projects WHERE task_id IN ({marks}) GROUP BY task_id", ids)}
-        targets = db.q(f"SELECT id, task_id, label, run_state, run_msg, sql_done FROM targets WHERE task_id IN ({marks}) ORDER BY id", ids)
+        targets = db.q(f"SELECT id, task_id, label, run_state, run_msg, run_mode, sql_done FROM targets WHERE task_id IN ({marks}) ORDER BY id", ids)
         sql_counts = {r["task_id"]: r["n"] for r in db.q(f"SELECT task_id, COUNT(*) n FROM task_sqls WHERE task_id IN ({marks}) GROUP BY task_id", ids)}
         stats = {}
         if targets:
@@ -410,6 +473,7 @@ def list_tasks(archived: int = 0, q: str = "", limit: int = 30, offset: int = 0)
                     "label": g["label"],
                     "run_state": g["run_state"],
                     "run_msg": g["run_msg"],
+                    "run_mode": g["run_mode"],
                     "sql_done": g["sql_done"],
                     "total": s.get("total", 0),
                     "merge_total": s.get("merge_total") or 0,
