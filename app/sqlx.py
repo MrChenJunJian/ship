@@ -53,15 +53,29 @@ def _db_marks(text: str, known) -> list:
 _CODE_BODY = re.compile(r"<ac:plain-text-body>\s*<!\[CDATA\[(.*?)\]\]>\s*</ac:plain-text-body>", re.S)
 
 
-def html_to_text(storage: str) -> str:
-    """Confluence storage format -> plain text. Code/noformat macro bodies are kept verbatim."""
+_CODE_MACRO = re.compile(
+    r"""<ac:structured-macro\b[^>]*?ac:name=["'](?:code|noformat)["'][^>]*>(?P<inner>.*?)</ac:structured-macro>""", re.S
+)
+_LANG_PARAM = re.compile(r"""<ac:parameter\s+ac:name=["']language["']\s*>\s*([^<\s]*)\s*</ac:parameter>""", re.I)
+
+
+def html_to_text(storage: str, fence: bool = False) -> str:
+    """Confluence storage format -> plain text. Code/noformat macro bodies are kept verbatim.
+    fence=True wraps each code macro in a ```lang fence, so the reader can tell code from prose."""
     codes = []
 
     def keep(m):
         codes.append(m.group(1))
         return f"\n\n\x00{len(codes) - 1}\x00\n\n"
 
-    s = _CODE_BODY.sub(keep, storage or "")
+    def keep_fenced(m):
+        inner = m.group("inner")
+        body = _CODE_BODY.search(inner)
+        lang = _LANG_PARAM.search(inner)
+        codes.append(f"```{lang.group(1).lower() if lang else ''}\n{(body.group(1) if body else '').strip(chr(10))}\n```")
+        return f"\n\n\x00{len(codes) - 1}\x00\n\n"
+
+    s = _CODE_MACRO.sub(keep_fenced, storage or "") if fence else _CODE_BODY.sub(keep, storage or "")
     s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
     s = re.sub(r"</(p|div|tr|li|h\d|pre|ac:structured-macro)>", "\n", s, flags=re.I)
     s = re.sub(r"</t[dh]>", " ", s, flags=re.I)
@@ -146,36 +160,52 @@ def _kind_label(m):
     return "dml", f"UPDATE {table}", table
 
 
+# A ```lang fence. Only these languages hold SQL we read; a fence with no language is read too.
+_FENCE = re.compile(r"(?ms)^[ \t]*```[ \t]*(?P<lang>[\w+#.-]*)[^\n]*\n(?P<body>.*?)^[ \t]*```[ \t]*$")
+_SQL_LANGS = {"", "sql", "mysql", "mariadb"}
+
+
+def _sql_blocks(text: str, is_html: bool):
+    """[(offset_in_text, body)] of the ```sql blocks. Prose, tables and other-language code are not read.
+    Pasted text with no fence at all is taken whole, so plain SQL can still be pasted."""
+    fences = list(_FENCE.finditer(text))
+    if not fences:
+        return [] if is_html else [(0, text)]
+    return [(m.start("body"), m.group("body")) for m in fences if m.group("lang").lower() in _SQL_LANGS]
+
+
 def extract(source: str, is_html: bool = False, known=()) -> dict:
     """-> {statements: [{kind,label,table,db,sql}], skipped: [str]}   kind: ddl (table structure) | dml (insert/update)
+    Only the SQL inside ```sql blocks (Confluence code macros too) is read. Pasted text with no block is read whole.
     db is the database named by the closest line above (see _db_in_line). `known` are names recognised on their own,
     such as the project names (a database is called like its project). Empty if there is none."""
-    text = html_to_text(source) if is_html else (source or "")
+    text = html_to_text(source, fence=True) if is_html else (source or "")
     text = text.replace("\r\n", "\n")
     dbs = _db_marks(text, set(known))
-    out, pos = [], 0
-    while True:
-        m = _START.search(text, pos)
-        if not m:
-            break
-        if _commented_out(text, m.start()):
-            pos = m.end()
-            continue
-        end, closed = _scan_end(text, m.start())
-        sql = text[m.start() : end].strip()
-        if not closed:
-            sql = sql.rstrip(";").rstrip() + ";"
-        kind, label, table = _kind_label(m)
-        db_name = ""
-        for at, name in dbs:
-            if at < m.start():
-                db_name = name
-        out.append({"kind": kind, "label": label, "table": table.split(".")[-1], "db": db_name, "sql": sql})
-        pos = max(end, m.end())
-    skipped = []
-    for m in _SKIPPED.finditer(text):
-        if not _commented_out(text, m.start(1)):
-            skipped.append(re.sub(r"\s+", " ", m.group(1)).strip())
+    out, skipped = [], []
+    for base, body in _sql_blocks(text, is_html):
+        pos = 0
+        while True:
+            m = _START.search(body, pos)
+            if not m:
+                break
+            if _commented_out(body, m.start()):
+                pos = m.end()
+                continue
+            end, closed = _scan_end(body, m.start())
+            sql = body[m.start() : end].strip()
+            if not closed:
+                sql = sql.rstrip(";").rstrip() + ";"
+            kind, label, table = _kind_label(m)
+            db_name = ""
+            for at, name in dbs:
+                if at < base + m.start():
+                    db_name = name
+            out.append({"kind": kind, "label": label, "table": table.split(".")[-1], "db": db_name, "sql": sql})
+            pos = max(end, m.end())
+        for m in _SKIPPED.finditer(body):
+            if not _commented_out(body, m.start(1)):
+                skipped.append(re.sub(r"\s+", " ", m.group(1)).strip())
     return {"statements": out, "skipped": skipped}
 
 

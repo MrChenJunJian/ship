@@ -22,10 +22,15 @@ SELECT * FROM t_order;
 DELETE FROM t_order WHERE id = 1;
 ]]></ac:plain-text-body></ac:structured-macro>
 <p>数据：</p>
-<p>INSERT INTO t_dict (code, name) VALUES (&apos;a&apos;, &apos;x;y&apos;);<br/>INSERT INTO t_dict (code, name) VALUES (&lsquo;b&rsquo;, &lsquo;z&rsquo;);</p>
-<p>update t_config set val = &apos;1&apos; where k = &apos;comment&apos;</p>
+<p>```sql<br/>INSERT INTO t_dict (code, name) VALUES (&apos;a&apos;, &apos;x;y&apos;);<br/>INSERT INTO t_dict (code, name) VALUES (&lsquo;b&rsquo;, &lsquo;z&rsquo;);<br/>```</p>
+<p>```sql<br/>update t_config set val = &apos;1&apos; where k = &apos;comment&apos;<br/>```</p>
 <p>请更新一下配置，update the docs</p>
-<p>-- INSERT INTO t_dict(a) VALUES (1);</p>
+<p>INSERT INTO t_noise (a) VALUES (1);</p>
+<p>UPDATE t_noise SET a = 1;</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">java</ac:parameter><ac:plain-text-body><![CDATA[
+String s = "UPDATE t_java SET a = 1";
+]]></ac:plain-text-body></ac:structured-macro>
+<p>```sql<br/>-- INSERT INTO t_dict(a) VALUES (1);<br/>```</p>
 """
 
 
@@ -195,3 +200,51 @@ def test_database_name_found_without_a_label_through_the_project_list():
     assert sqlx.extract(SAMPLE2)["statements"][0]["db"] == ""
     # a word that is not a project is never taken as a database
     assert sqlx.extract("SQL\n\nINSERT INTO t(a) VALUES (1);", known=known)["statements"][0]["db"] == ""
+
+
+DESIGN_MD = """## 九、SQL 语句
+
+### 9.1 表结构变更（DDL）
+
+库：`biz-center-trade`
+
+```sql
+ALTER TABLE `tr_order_ext_source`
+  ADD COLUMN `freight_detail` mediumtext DEFAULT NULL COMMENT '运费计算明细JSON，含下单明细和修改地址明细';
+```
+
+### 9.2 关键查询语句
+
+库：`biz-center-trade`
+
+```sql
+-- 只更新运费明细列，不覆盖其他字段
+UPDATE tr_order_ext_source
+SET freight_detail = #{freightDetail}, update_time = NOW()
+WHERE trade_no = #{tradeNo} AND dr = 0
+```
+
+## 十、文件改动清单
+
+| 项目 | 文件路径 | 改动类型 |
+| --- | --- | --- |
+| biz-center-trade | `a/UPDATE.java` | 修改 |
+
+项目进度表
+1 技术设计
+2 功能开发
+INSERT INTO t_noise (a) VALUES (1);
+"""
+
+
+def test_only_sql_blocks_are_read():
+    r = sqlx.extract(DESIGN_MD)
+    assert [(s["label"], s["db"]) for s in r["statements"]] == [
+        ("ALTER TABLE tr_order_ext_source", "biz-center-trade"),
+        ("UPDATE tr_order_ext_source", "biz-center-trade"),
+    ]
+    assert r["statements"][1]["sql"].endswith("AND dr = 0;")  # the block ends the statement, nothing after it joins
+    assert "t_noise" not in " ".join(s["sql"] for s in r["statements"])
+    # text with fences but none of them sql gives nothing; a Confluence page with no sql block gives nothing
+    assert sqlx.extract("```java\nUPDATE t SET a = 1;\n```")["statements"] == []
+    assert sqlx.extract("<p>INSERT INTO t(a) VALUES (1);</p>", is_html=True)["statements"] == []
