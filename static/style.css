@@ -504,3 +504,22 @@ label.f>span.pw{margin:0;font-size:inherit;color:inherit;font-weight:inherit}
 .msec td,.msec th{vertical-align:top}
 .modal .bd{max-height:calc(100vh - 220px);overflow:auto}
 @media (max-width:760px){.msgrow .badge{min-width:0}.mgrid{grid-template-columns:64px 1fr}}
+
+/* branch filter dropdowns next to the search box */
+.bdd{display:inline-block}
+.bsel{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:7px 12px;font-size:13px;background:var(--card);border:1px solid var(--line);color:var(--text);max-width:230px;transition:.15s}
+.bsel:hover{border-color:var(--pri)}
+.bsel .bl{color:var(--sub)}
+.bsel .bv{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.bsel .car{font-style:normal;font-size:11px;color:var(--sub);transition:transform .15s}
+.bdd.open .car{transform:rotate(180deg)}
+.bsel.on{border-color:var(--pri);background:var(--pri-bg);box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 14%,transparent)}
+.bsel.on .bl,.bsel.on .bv,.bsel.on .car{color:var(--pri)}
+.bddm{left:0;right:auto;min-width:240px;max-width:360px;padding:8px}
+.bddm .bfind{width:100%;border-radius:8px;padding:6px 10px;margin-bottom:6px;font-size:13px}
+.blist{max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:1px}
+.bddm .blist button{display:flex;align-items:center;justify-content:space-between;gap:10px;overflow:hidden;text-overflow:ellipsis}
+.bddm .blist button i{font-style:normal;color:var(--pri);flex:none}
+.bddm .blist button.cur{background:var(--pri-bg);color:var(--pri);font-weight:600}
+.bnone{color:var(--sub);font-size:12.5px;padding:8px 12px}.bar{position:relative;z-index:30}
+.bddm.rt{left:auto;right:0}

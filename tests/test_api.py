@@ -118,6 +118,39 @@ def test_task_search_and_paging(tmp_path, monkeypatch):
     assert len(c.get("/api/tasks?limit=100").json()["items"]) == 45
     assert c.get("/api/tasks", params={"q": "REQ-1007"}).json()["total"] == 1
     assert c.get("/api/tasks", params={"q": "订单"}).json()["total"] == 22
-    assert c.get("/api/tasks", params={"q": "feature/x4"}).json()["total"] == 6  # x4, x40..x44
-    assert c.get("/api/tasks", params={"q": "订单 x3"}).json()["total"] == 6  # x3, x30..x39 odd -> 31,33,35,37,39 + x3
+    assert c.get("/api/tasks", params={"q": "feature/x4"}).json()["total"] == 0  # dev branch is no longer searched
+    assert c.get("/api/tasks", params={"q": "订单 REQ-103"}).json()["total"] == 5  # REQ-1030..1039, odd ones only
     assert c.get("/api/tasks", params={"q": "100%"}).json()["total"] == 0  # % is not a wildcard
+
+
+def test_task_branch_filters_and_options(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "s5.db")
+    monkeypatch.setattr(db, "_c", None)
+    from app.main import app
+
+    c = TestClient(app)
+    a = c.post("/api/tasks", json={"req_no": "REQ-1", "req_name": "a", "source_branch": "feature/a"}).json()
+    b = c.post("/api/tasks", json={"req_no": "REQ-2", "req_name": "b", "source_branch": "feature/b"}).json()
+    d = c.post("/api/tasks", json={"req_no": "REQ-3", "req_name": "c", "source_branch": "feature/old"}).json()
+    c.post(f"/api/tasks/{a['id']}/targets", json={"label": "pre", "target_branch": "release/2026-12", "jenkins_env": "pre"})
+    c.post(f"/api/tasks/{b['id']}/targets", json={"label": "test", "target_branch": "test", "jenkins_env": "test"})
+    c.post(f"/api/tasks/{d['id']}/targets", json={"label": "old", "target_branch": "release/2025", "jenkins_env": "pre"})
+    c.post(f"/api/tasks/{d['id']}/archive")
+
+    # the search box only matches requirement no. / name, not branches
+    assert c.get("/api/tasks", params={"q": "release/2026"}).json()["total"] == 0
+    assert c.get("/api/tasks", params={"q": "feature/a"}).json()["total"] == 0
+
+    r = c.get("/api/tasks").json()
+    assert r["total"] == 2
+    # dropdown options only come from non-archived tasks
+    assert r["branches"] == {"targets": ["release/2026-12", "test"], "sources": ["feature/a", "feature/b"]}
+    assert [t["req_no"] for t in c.get("/api/tasks", params={"target": "release/2026-12"}).json()["items"]] == ["REQ-1"]
+    assert [t["req_no"] for t in c.get("/api/tasks", params={"source": "feature/b"}).json()["items"]] == ["REQ-2"]
+    assert c.get("/api/tasks", params={"target": "test", "source": "feature/a"}).json()["total"] == 0
+    assert c.get("/api/tasks", params={"target": "release/2025"}).json()["total"] == 0  # archived task not listed
+
+    # archived view: options come only from archived tasks
+    r = c.get("/api/tasks", params={"archived": 1}).json()
+    assert r["branches"] == {"targets": ["release/2025"], "sources": ["feature/old"]}
+    assert c.get("/api/tasks", params={"archived": 1, "target": "release/2025"}).json()["total"] == 1

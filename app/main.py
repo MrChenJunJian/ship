@@ -431,14 +431,22 @@ def _sync_projects(task_id: int, ids: list[int]):
 
 
 @app.get("/api/tasks")
-def list_tasks(archived: int = 0, q: str = "", limit: int = 30, offset: int = 0):
-    """Paged and searchable. Every word of `q` must appear in the requirement no., name or dev branch."""
+def list_tasks(archived: int = 0, q: str = "", target: str = "", source: str = "", limit: int = 30, offset: int = 0):
+    """Paged and searchable. Every word of `q` must appear in the requirement no. or name.
+    `target` / `source` filter by exact merge target branch / dev branch. `branches` lists the options
+    for those two dropdowns, taken only from tasks with the same archived flag."""
     limit = max(1, min(limit, 500))
     where, args = ["archived=?"], [archived]
     for w in q.split():
         w = w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        where.append("(req_no LIKE ? ESCAPE '\\' OR req_name LIKE ? ESCAPE '\\' OR source_branch LIKE ? ESCAPE '\\')")
-        args += [f"%{w}%"] * 3
+        where.append("(req_no LIKE ? ESCAPE '\\' OR req_name LIKE ? ESCAPE '\\')")
+        args += [f"%{w}%"] * 2
+    if target:
+        where.append("id IN (SELECT task_id FROM targets WHERE target_branch=?)")
+        args.append(target)
+    if source:
+        where.append("source_branch=?")
+        args.append(source)
     cond = " AND ".join(where)
     total = db.q1(f"SELECT COUNT(*) n FROM tasks WHERE {cond}", args)["n"]
     items = db.q(f"SELECT * FROM tasks WHERE {cond} ORDER BY id DESC LIMIT ? OFFSET ?", [*args, limit, offset])
@@ -486,7 +494,24 @@ def list_tasks(archived: int = 0, q: str = "", limit: int = 30, offset: int = 0)
             t["project_count"] = counts.get(t["id"], 0)
             t["sql_count"] = sql_counts.get(t["id"], 0)
             t["targets"] = by_task.get(t["id"], [])
-    return {"items": items, "total": total}
+    branches = {
+        "targets": [
+            r["b"]
+            for r in db.q(
+                "SELECT DISTINCT g.target_branch b FROM targets g JOIN tasks t ON t.id=g.task_id "
+                "WHERE t.archived=? AND g.target_branch<>'' ORDER BY b",
+                (archived,),
+            )
+        ],
+        "sources": [
+            r["b"]
+            for r in db.q(
+                "SELECT DISTINCT source_branch b FROM tasks WHERE archived=? AND source_branch<>'' ORDER BY b",
+                (archived,),
+            )
+        ],
+    }
+    return {"items": items, "total": total, "branches": branches}
 
 @app.post("/api/tasks")
 def create_task(t: TaskIn):

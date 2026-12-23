@@ -32,7 +32,20 @@
     <div class="bar">
       <div><h2>发布任务</h2><div class="sub">一个任务 = 一个需求，可以发布到多个环境</div></div>
       <div class="grow"></div>
-      <div class="search"><span>🔍</span><input id="q" v-model="query" @input="onSearch" @keydown.esc="query ? clearSearch() : $event.target.blur()" placeholder="搜索 需求编号 / 需求名称 / 开发分支"><a v-if="query" @click="clearSearch" title="清空">✕</a></div>
+      <div class="search"><span>🔍</span><input id="q" v-model="query" @input="onSearch" @keydown.esc="query ? clearSearch() : $event.target.blur()" placeholder="搜索 需求编号 / 需求名称"><a v-if="query" @click="clearSearch" title="清空">✕</a></div>
+      <div class="dd bdd" v-for="f in branchFilters" :key="f.k" :class="{open: menu==='b'+f.k}">
+        <button class="bsel" :class="{on: f.val}" @click.stop="toggleBranchMenu(f.k)" :title="f.tip">
+          <span class="bl">{{ f.name }}</span><span class="bv">{{ f.val || '全部' }}</span><i class="car">▾</i>
+        </button>
+        <div class="ddm bddm" :class="{rt: f.k==='s'}" v-if="menu==='b'+f.k" @click.stop>
+          <input v-if="f.opts.length > 8" class="bfind" v-model="bq" placeholder="搜索分支" @keydown.esc="menu=''" autofocus>
+          <div class="blist">
+            <button :class="{cur: !f.val}" @click="pickBranch(f.k, '')">全部<i v-if="!f.val">✓</i></button>
+            <button v-for="b in f.shown" :key="b" :class="{cur: f.val===b}" :title="b" @click="pickBranch(f.k, b)">{{ b }}<i v-if="f.val===b">✓</i></button>
+            <div class="bnone" v-if="!f.shown.length">没有匹配的分支</div>
+          </div>
+        </div>
+      </div>
       <label class="hint check"><input type="checkbox" v-model="showArchived" @change="limit=30;loadTasks()"> 显示已归档</label>
       <button class="btn pri" @click="openTask()">＋ 新建任务</button>
     </div>

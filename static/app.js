@@ -26,7 +26,7 @@ const BAD = ['conflict', 'ci_failed', 'no_target', 'error'];
 createApp({
   data() {
     return {
-      view: 'tasks', tasks: [], total: 0, query: '', limit: 30, task: null, projects: [], envs: [], settings: null, showArchived: false,
+      view: 'tasks', tasks: [], total: 0, query: '', fTarget: '', fSource: '', bq: '', branchOpts: { targets: [], sources: [] }, limit: 30, task: null, projects: [], envs: [], settings: null, showArchived: false,
       testRes: {}, probeJob: '', probeRes: [], bulkText: '',
       syncing: false, syncMsg: '', syncErrs: [], lastSync: 0,
       newEnv: { label: '', target_branch: '', jenkins_env: '', auto_merge: true },
@@ -68,6 +68,14 @@ createApp({
     lgItemsLen() { return this.lgView.length; },
     lgView() { return this.lgErr ? this.lg.items.filter(l => l.level === 'error') : this.lg.items; },
     anyModal() { return !!(this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.md.open || this.am); },
+    branchFilters() {
+      const kw = this.bq.trim().toLowerCase();
+      const mk = (k, name, tip, val, opts) => ({ k, name, tip, val, opts, shown: kw ? opts.filter(b => b.toLowerCase().includes(kw)) : opts });
+      return [
+        mk('t', '目标分支', '按合并目标分支筛选', this.fTarget, this.branchOpts.targets),
+        mk('s', '开发分支', '按开发分支筛选', this.fSource, this.branchOpts.sources),
+      ];
+    },
     msgList() { return this.msgs.filter(m => this.msgFlt === 'unread' ? !m.is_read : this.msgFlt === 'failed' ? m.kind === 'failed' : true); },
     // group by day, newest first: 今天 / 昨天 / 日期
     msgGroups() {
@@ -246,14 +254,21 @@ createApp({
       [this.projects, this.envs] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/envs')]);
     },
     async loadTasks() {
-      const r = await api('GET', `/api/tasks?archived=${this.showArchived ? 1 : 0}&limit=${this.limit}&q=${encodeURIComponent(this.query.trim())}`);
+      const r = await api('GET', `/api/tasks?archived=${this.showArchived ? 1 : 0}&limit=${this.limit}&q=${encodeURIComponent(this.query.trim())}&target=${encodeURIComponent(this.fTarget)}&source=${encodeURIComponent(this.fSource)}`);
       this.tasks = (Array.isArray(r) ? r : (r.items || [])).filter(t => !this.hidT.includes(t.id));
       this.total = Array.isArray(r) ? r.length : (r.total || 0);
+      this.branchOpts = (!Array.isArray(r) && r.branches) || { targets: [], sources: [] };
+      // a selected branch that no longer exists (task deleted or archived) would hide everything: reset it
+      if (this.fTarget && !this.branchOpts.targets.includes(this.fTarget)) { this.fTarget = ''; return this.loadTasks(); }
+      if (this.fSource && !this.branchOpts.sources.includes(this.fSource)) { this.fSource = ''; return this.loadTasks(); }
     },
     onSearch() {
       clearTimeout(this._searchT);
       this._searchT = setTimeout(() => { this.limit = 30; this.loadTasks(); }, 250);
     },
+    onFilter() { this.limit = 30; this.loadTasks(); },
+    toggleBranchMenu(k) { this.bq = ''; this.toggleMenu('b' + k); this.$nextTick(() => document.querySelector('.bfind')?.focus()); },
+    pickBranch(k, v) { if (k === 't') this.fTarget = v; else this.fSource = v; this.menu = ''; this.onFilter(); },
     clearSearch() { this.query = ''; this.limit = 30; this.loadTasks(); },
     async loadMore() { this.limit += 30; await this.loadTasks(); },
     async loadTask() {
