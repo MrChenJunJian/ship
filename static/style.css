@@ -523,3 +523,12 @@ label.f>span.pw{margin:0;font-size:inherit;color:inherit;font-weight:inherit}
 .bddm .blist button.cur{background:var(--pri-bg);color:var(--pri);font-weight:600}
 .bnone{color:var(--sub);font-size:12.5px;padding:8px 12px}.bar{position:relative;z-index:30}
 .bddm.rt{left:auto;right:0}
+
+/* pick another target branch for one project */
+.bplist{max-height:320px;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+.bplist button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:none;color:var(--text);padding:8px 12px;border-radius:8px}
+.bplist button:hover:not([disabled]){background:var(--pri-bg);color:var(--pri)}
+.bplist button.cur{background:var(--pri-bg);color:var(--pri);font-weight:600}
+.bplist .bn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bplist i{font-style:normal;color:var(--pri)}
+.brtag{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}

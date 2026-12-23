@@ -67,6 +67,17 @@ class GitLab:
                 return x
         return None
 
+    def branches(self, path, search="", limit=50):
+        """Branch names of a project (substring match on `search`), default branch first."""
+        lst = self.req(
+            "GET",
+            f"/projects/{self.pid(path)}/repository/branches",
+            params={"search": search, "per_page": limit},
+        )
+        out = [{"name": b["name"], "default": bool(b.get("default"))} for b in lst or []]
+        out.sort(key=lambda b: (not b["default"], b["name"]))
+        return out
+
     def create_branch(self, path, name, ref):
         return self.req(
             "POST", f"/projects/{self.pid(path)}/repository/branches", params={"branch": name, "ref": ref}

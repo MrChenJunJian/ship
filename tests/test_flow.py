@@ -157,6 +157,56 @@ def test_missing_target_blocks(env):
     assert all(r["merge_state"] != "done" for r in runner.rows_of(gid))
 
 
+def test_project_branch_override_merges_and_deploys(env, monkeypatch):
+    """One project lacks the env's branch: pick another branch for it, the rest keep the env's branch."""
+    gid, pids = env
+    del FakeGL.branches[("g/biz-center-trade", "uat")]
+    FakeGL.branches[("g/biz-center-trade", "uat-hotfix")] = True
+    db.run("UPDATE target_projects SET branch='uat-hotfix' WHERE target_id=? AND project_id=?", (gid, pids["biz-center-trade"]))
+    targets = {}
+    orig = FakeGL.create_mr
+    monkeypatch.setattr(FakeGL, "create_mr", lambda self, path, s, t, title, aid=None: (targets.update({path: t}), orig(self, path, s, t, title, aid))[1])
+    runner.start(gid, "all")
+    wait(gid)
+    t = db.q1("SELECT * FROM targets WHERE id=?", (gid,))
+    assert t["run_state"] == "done", t["run_msg"]
+    assert targets == {"g/biz-commons": "uat", "g/biz-center-trade": "uat-hotfix", "g/biz-mall-application": "uat"}
+    by_job = {j: p for j, p in FakeJK.triggered}
+    assert by_job["k8s-compile-uat-biz-center-trade"]["branch"] == "uat-hotfix"
+    assert by_job["k8s-compile-uat-biz-commons"]["branch"] == "uat"
+
+
+def test_set_row_branch_endpoint(env, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main as m
+
+    gid, pids = env
+    monkeypatch.setattr(m, "GitLab", FakeGL)
+    del FakeGL.branches[("g/biz-center-trade", "uat")]
+    FakeGL.branches[("g/biz-center-trade", "uat-hotfix")] = True
+    pid = pids["biz-center-trade"]
+    tid = db.q1("SELECT task_id FROM targets WHERE id=?", (gid,))["task_id"]
+    c = TestClient(m.app)
+    url = f"/api/targets/{gid}/projects/{pid}/branch"
+
+    runner.preflight_all(gid)
+    assert [r["merge_state"] for r in runner.rows_of(gid) if r["project_id"] == pid] == ["no_target"]
+
+    assert c.put(url, json={"branch": "nope"}).status_code == 400  # must exist in GitLab
+    r = c.put(url, json={"branch": "origin/uat-hotfix"}).json()  # pasted names are cleaned
+    assert r["branch"] == "uat-hotfix" and r["state"] == "todo"
+    row = next(x for x in runner.rows_of(gid) if x["project_id"] == pid)
+    assert row["branch"] == "uat-hotfix" and row["merge_state"] == "todo"
+    out = c.get(f"/api/tasks/{tid}").json()
+    assert {x["project_id"]: x["eff_branch"] for x in out["targets"][0]["rows"]}[pid] == "uat-hotfix"
+
+    # back to the env's own branch (missing again) clears the override
+    r = c.put(url, json={"branch": "uat"}).json()
+    assert r["branch"] == "" and r["state"] == "no_target"
+    assert next(x for x in runner.rows_of(gid) if x["project_id"] == pid)["branch"] == ""
+
+
 def test_conflict_stops(env):
     gid, pids = env
     FakeGL.merge_mode = "conflict"

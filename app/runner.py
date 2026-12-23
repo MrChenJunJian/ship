@@ -55,17 +55,23 @@ def rows_of(target_id):
     )
 
 
+def eff_branch(target, r) -> str:
+    """The branch this project merges into: its own pick if it has one, else the target's branch."""
+    return (r.get("branch") or "").strip() or target["target_branch"]
+
+
 def preflight_row(gl: GitLab, task, target, r):
     """Pure check, returns dict(state,msg). state in todo|nochange|no_source|no_target."""
     path = r["gitlab_path"]
-    has_target = gl.branch(path, target["target_branch"])
+    tb = eff_branch(target, r)
+    has_target = gl.branch(path, tb)
     if not has_target:
-        return {"state": "no_target", "msg": f"目标分支 {target['target_branch']} 不存在"}
+        return {"state": "no_target", "msg": f"目标分支 {tb} 不存在"}
     if not gl.branch(path, task["source_branch"]):
         # Normal: the project has no change of its own (it only needs a dependency upgrade), so no dev branch.
         # Nothing to merge; it can still be deployed from the target branch.
         return {"state": "no_source", "msg": "没有开发分支，无需合并（依赖更新了的话，发布时勾上它）"}
-    n = gl.ahead(path, target["target_branch"], task["source_branch"])
+    n = gl.ahead(path, tb, task["source_branch"])
     if n == 0:
         return {"state": "nochange", "msg": "没有新提交，无需合并"}
     return {"state": "todo", "msg": f"待合并 {n} 个提交"}
@@ -363,7 +369,7 @@ class Runner(threading.Thread):
 
     def merge_one(self, gl: GitLab, r):
         pid, path, name = r["project_id"], r["gitlab_path"], r["name"]
-        src, tgt = self.task["source_branch"], self.t["target_branch"]
+        src, tgt = self.task["source_branch"], eff_branch(self.t, r)
         auto = bool(self.t["auto_merge"])
         aid = self.t["assignee_id"]
         title = f"[{self.task['req_no']}] {self.task['req_name']}".strip() or f"merge {src} into {tgt}"
@@ -512,7 +518,7 @@ class Runner(threading.Thread):
         s = db.get_settings()
         job = rules.resolve_job(s.get("jenkins_job_template", ""), r["gitlab_path"], r["jenkins_job"])
         all_envs = [e["jenkins_env"] for e in db.q("SELECT jenkins_env FROM envs")]
-        params = rules.build_params(s, db.extra_params(), self.t["target_branch"], self.t["jenkins_env"], all_envs)
+        params = rules.build_params(s, db.extra_params(), eff_branch(self.t, r), self.t["jenkins_env"], all_envs)
         self.upd(pid, build_state="queued", build_msg="触发 Jenkins…", artifact="", build_no=None, build_url="")
         q = jk.trigger(job, params)
         self.queue_urls[pid] = q

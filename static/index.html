@@ -211,7 +211,7 @@
       </div>
       <div class="bd flush" v-if="missing(g).length">
         <div class="alert err">
-          {{ missing(g).length }} 个工程缺少目标分支 <code>{{ g.target_branch }}</code>：{{ missing(g).map(r=>r.name).join('、') }}
+          {{ missing(g).length }} 个工程缺少目标分支 <code>{{ g.target_branch }}</code>：{{ missing(g).map(r=>r.name + (r.branch ? '（' + r.branch + '）' : '')).join('、') }}
           <button class="btn sm" @click="copy(missing(g).map(r=>r.name).join('\n'), '已复制缺失工程清单')">复制清单</button>
         </div>
       </div>
@@ -226,7 +226,7 @@
           <tr v-for="(r,i) in g.rows" :key="r.project_id" :class="{off: !r.enabled}">
             <td><input type="checkbox" :checked="!!r.enabled" :disabled="g.running" @change="setEnabled(g,r,$event.target.checked)"></td>
             <td class="waitfor"><span class="ordno" v-if="r.block" :title="'第 ' + r.block + ' 块' + (r.wait_for.length ? '，等 ' + r.wait_for.join('、') : '，不用等')">{{ r.block }}</span><span class="hint" v-else>立即合并</span></td>
-            <td><div class="proj">{{ r.name }}<button class="cp" @click.stop="copy(r.name, '已复制工程名')" title="复制工程名"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div><span class="tag">{{ r.type_label }}</span></td>
+            <td><div class="proj">{{ r.name }}<button class="cp" @click.stop="copy(r.name, '已复制工程名')" title="复制工程名"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div><span class="tag">{{ r.type_label }}</span> <span class="tag pri brtag" v-if="r.branch" :title="'这个工程单独合并到 ' + r.branch + '，不是环境默认的 ' + g.target_branch">→ {{ r.branch }}</span></td>
             <td>
               <a v-if="r.mr_url" class="badge link" :class="mergeBadge(r.merge_state).c" :href="r.mr_url" target="_blank" :title="'打开 GitLab 的 MR !' + r.mr_iid">{{ mergeBadge(r.merge_state).t }}</a>
               <span v-else class="badge" :class="mergeBadge(r.merge_state).c">{{ mergeBadge(r.merge_state).t }}</span>
@@ -257,12 +257,15 @@
             </td>
             <td><span class="artifact" v-if="r.artifact" @click="copy(r.artifact,'已复制 '+r.artifact)" title="点击复制">{{ r.artifact }}<em>复制</em></span><span class="hint" v-else>—</span></td>
             <td class="acts">
+              <button class="btn sm" v-if="r.merge_state==='no_target'" @click="openBranchPick(g,r)" :disabled="g.running" title="这个工程改用别的分支合并和发布">选择分支</button>
               <button class="btn sm" v-if="r.merge_state==='no_target'" @click="createBranch(g,r)">创建分支</button>
               <div class="dd" :class="{open: menu==='r'+g.id+'-'+r.project_id}">
                 <button class="btn sm" @click.stop="toggleMenu('r'+g.id+'-'+r.project_id)">操作 ▾</button>
                 <div class="ddm" v-if="menu==='r'+g.id+'-'+r.project_id" @click.stop>
                   <button :disabled="g.running" @click="menu='';runRow(g,r,'merge')">只合并这个工程</button>
                   <button :disabled="(g.running && !canDeployNow(g,r)) || !!r.no_deploy" @click="menu='';runRow(g,r,'deploy')">{{ canDeployNow(g,r) ? '现在发布（已合并）' : '只发布这个工程' }}</button>
+                  <button :disabled="g.running" @click="menu='';openBranchPick(g,r)">选择目标分支…</button>
+                  <button v-if="r.branch" :disabled="g.running" @click="menu='';resetRowBranch(g,r)">恢复默认分支</button>
                   <button :disabled="g.running" @click="menu='';resetRow(g,r)">重置状态</button>
                 </div>
               </div>
@@ -683,6 +686,26 @@
     <pre ref="logbox"><div v-for="l in lgView" :key="l.id" :class="l.level">{{ l.ts.slice(11) }}  {{ l.msg }}</div><div class="hint" v-if="!lgView.length">{{ lgErr ? '没有错误日志' : '还没有日志' }}</div></pre>
   </div>
 
+  <div class="mask" v-if="bp.open" @mousedown.self="bp.open=false">
+    <div class="modal" style="max-width:480px" role="dialog" aria-modal="true">
+      <div class="hd">选择目标分支<span class="hint" style="margin-left:10px;font-weight:400">{{ bp.r && bp.r.name }}</span></div>
+      <div class="bd">
+        <div class="hint" style="margin-bottom:10px">只改这一个工程：合并和发布都用你选的分支，环境里的其他工程不受影响。环境默认是 <code>{{ bp.g && bp.g.target_branch }}</code>。</div>
+        <div class="search" style="min-width:0;margin-bottom:10px"><span>🔍</span><input id="bpq" v-model="bp.q" @input="searchBranches" placeholder="搜索这个工程的分支"><a v-if="bp.q" @click="bp.q='';loadBranchOpts()" title="清空">✕</a></div>
+        <div class="bplist">
+          <button v-for="b in bp.items" :key="b.name" :class="{cur: b.name===bp.cur}" :disabled="bp.busy" @click="pickRowBranch(b.name)">
+            <span class="bn">{{ b.name }}</span>
+            <span class="tag" v-if="b.default">默认分支</span>
+            <span class="tag" v-if="b.name===bp.g.target_branch">环境默认</span>
+            <i v-if="b.name===bp.cur">✓</i>
+          </button>
+          <div class="bnone" v-if="bp.loading">加载中…</div>
+          <div class="bnone" v-else-if="!bp.items.length">没有匹配的分支</div>
+        </div>
+      </div>
+      <div class="ft"><button class="btn" @click="bp.open=false">取消</button></div>
+    </div>
+  </div>
   <div class="mask cf" v-if="cf.open" @mousedown.self="cfDone(false)" @keydown.esc="cfDone(false)" tabindex="-1">
 <div class="modal cfm" role="dialog" aria-modal="true">
   <div class="hd"><span class="cf-ic" :class="{danger: cf.danger}">{{ cf.danger ? '!' : '?' }}</span>{{ cf.title }}</div>

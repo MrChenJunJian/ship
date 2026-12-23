@@ -144,6 +144,7 @@ MIGRATIONS = [
     ("tasks", "sql_hash", "TEXT NOT NULL DEFAULT ''"),
     ("tasks", "sql_skipped", "TEXT NOT NULL DEFAULT ''"),
     ("targets", "sql_done", "INTEGER NOT NULL DEFAULT 0"),
+    ("target_projects", "branch", "TEXT NOT NULL DEFAULT ''"),  # this project's own target branch; '' = the target's branch
     ("task_sqls", "db", "TEXT NOT NULL DEFAULT ''"),
     ("task_sqls", "tbl", "TEXT NOT NULL DEFAULT ''"),
 ]

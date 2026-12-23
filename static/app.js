@@ -33,6 +33,7 @@ createApp({
       tm: { open: false, id: null, req_no: '', req_name: '', source_branch: '', design_url: '', ids: [], filter: '', scanning: false, scanMsg: '', scanErrs: [], parsing: false, parseMsg: '', parseWarn: [] },
       curGid: null, sqlOpen: false, am: false,
       sqlBusy: false, sqlStrip: localStorage.getItem('sqlStrip') === '1', sp: { open: false, text: '' },
+      bp: { open: false, g: null, r: null, q: '', items: [], cur: '', loading: false, busy: false },
       gm: { open: false, id: null, label: '', target_branch: '', jenkins_env: '', auto_merge: true, assignee_id: null, assignee_name: '', q: '', users: [], env_id: null },
       lg: { open: false, gid: null, label: '', items: [], last: 0 },
       pm: { open: false, g: {}, mode: '', loading: false, rows: [], ids: [] },
@@ -67,7 +68,7 @@ createApp({
     },
     lgItemsLen() { return this.lgView.length; },
     lgView() { return this.lgErr ? this.lg.items.filter(l => l.level === 'error') : this.lg.items; },
-    anyModal() { return !!(this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.md.open || this.am); },
+    anyModal() { return !!(this.cf.open || this.bp.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.md.open || this.am); },
     branchFilters() {
       const kw = this.bq.trim().toLowerCase();
       const mk = (k, name, tip, val, opts) => ({ k, name, tip, val, opts, shown: kw ? opts.filter(b => b.toLowerCase().includes(kw)) : opts });
@@ -200,7 +201,7 @@ createApp({
     onKey(e) {
       if (e.key === 'Escape') {
         if (this.cf.open) return this.cfDone(false);
-        for (const k of ['md', 'gm', 'sp', 'pm', 'tm']) if (this[k].open) return (this[k].open = false);
+        for (const k of ['md', 'bp', 'gm', 'sp', 'pm', 'tm']) if (this[k].open) return (this[k].open = false);
         if (this.am) return (this.am = false);
         return;
       }
@@ -215,7 +216,7 @@ createApp({
         return;
       }
       const el = e.target, typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el && el.isContentEditable);
-      if (typing || e.ctrlKey || e.metaKey || e.altKey || this.cf.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.md.open || this.am) return;
+      if (typing || e.ctrlKey || e.metaKey || e.altKey || this.cf.open || this.bp.open || this.tm.open || this.gm.open || this.pm.open || this.sp.open || this.md.open || this.am) return;
       if (this.view === 'tasks' && e.key === '/') { e.preventDefault(); const q = document.getElementById('q'); if (q) q.focus(); }
       else if (this.view === 'tasks' && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); this.openTask(); }
     },
@@ -361,7 +362,9 @@ createApp({
       if (!await this.ask({ title: '清空消息记录', msg: `删除全部 ${this.msgTotal} 条消息记录？`, ok: '清空', danger: true })) return;
       await this.call('DELETE', '/api/messages', null, '已清空'); await this.loadMessages();
     },
-    async delMsg(m) { this.md.open = false; await this.call('DELETE', '/api/messages/' + m.id, null, '已删除'); await this.loadMessages(); },
+    async delMsg(m) {
+      if (!(await this.ask({ title: '删除消息', msg: '删除这条消息记录？', ok: '删除', danger: true }))) return;
+      this.md.open = false; await this.call('DELETE', '/api/messages/' + m.id, null, '已删除'); await this.loadMessages(); },
     openMsgTask(m) { this.md.open = false; this.openDetail(m.task_id).catch(e => this.say(e.message, true)); },
     hm(t) { return (t || '').slice(11, 16); },
     dur(s) { s = s || 0; return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`; },
@@ -557,13 +560,17 @@ createApp({
     },
     async removeTask(t) {
       const id = t.id, name = t.req_name || t.req_no || '任务';
+      if (!(await this.ask({ title: '删除任务', msg: `删除任务「${name}」？\n它的所有发布目标、SQL 和记录都会一起删除。`, ok: '删除', danger: true }))) return;
       this.undoable(`已删除「${name}」`,
         () => { this.hidT.push(id); },
         () => { this.hidT = this.hidT.filter(x => x !== id); this.loadTasks(); },
         async () => { await api('DELETE', '/api/tasks/' + id); this.hidT = this.hidT.filter(x => x !== id); });
       await this.go('tasks');
     },
-    async archive(t) { await this.call('POST', `/api/tasks/${t.id}/archive?archived=${t.archived ? 0 : 1}`); await this.go('tasks'); },
+    async archive(t) {
+      const un = !!t.archived, name = t.req_name || t.req_no || '任务';
+      if (!(await this.ask({ title: un ? '取消归档' : '归档任务', msg: un ? `把「${name}」放回任务列表？` : `归档「${name}」？归档后从任务列表隐藏，勾选「显示已归档」可以找回，也能取消归档。`, ok: un ? '取消归档' : '归档' }))) return;
+      await this.call('POST', `/api/tasks/${t.id}/archive?archived=${t.archived ? 0 : 1}`); await this.go('tasks'); },
 
     // ---------- target
     addTarget(e) {
@@ -591,6 +598,7 @@ createApp({
       if (added) this.selTarget(added);
     },
     async removeTarget(g) {
+      if (!(await this.ask({ title: '删除发布目标', msg: `删除「${g.label}」？\n这个环境下每个工程的合并和发布状态、日志都会一起删除。已合并的 MR 和已触发的构建不受影响。`, ok: '删除', danger: true }))) return;
       const id = g.id;
       this.undoable(`已删除发布目标「${g.label}」`,
         () => { this.hidG.push(id); this.task.targets = this.task.targets.filter(x => x.id !== id); this.curGid = null; this.pickTarget(); },
@@ -607,11 +615,44 @@ createApp({
       await this.call('PUT', `/api/tasks/${this.task.id}/order`, { project_ids: ids });
       await this.loadTask();
     },
-    async resetRow(g, r) { await this.call('POST', `/api/targets/${g.id}/projects/${r.project_id}/reset`); await this.loadTask(); },
+    async resetRow(g, r) {
+      if (!(await this.ask({ title: '重置状态', msg: `重置「${r.name}」的合并和发布状态？\n状态会回到「待合并」「未发布」，MR 和构建本身不会被删除。`, ok: '重置', danger: true }))) return;
+      await this.call('POST', `/api/targets/${g.id}/projects/${r.project_id}/reset`); await this.loadTask(); },
     async createBranch(g, r) {
       if (!(await this.ask(`在 ${r.name} 上从默认分支创建 ${g.target_branch}？`))) return;
       const res = await this.call('POST', `/api/targets/${g.id}/create_branch`, { project_id: r.project_id }, '已创建');
       if (res) await this.loadTask();
+    },
+    // ---------- per-project target branch
+    async openBranchPick(g, r) {
+      this.bp = { open: true, g, r, q: '', items: [], cur: r.eff_branch || g.target_branch, loading: true, busy: false };
+      this.$nextTick(() => document.getElementById('bpq')?.focus());
+      await this.loadBranchOpts();
+    },
+    async loadBranchOpts() {
+      const { g, r, q } = this.bp, seq = (this._bpSeq = (this._bpSeq || 0) + 1);
+      this.bp.loading = true;
+      try {
+        const res = await api('GET', `/api/targets/${g.id}/projects/${r.project_id}/branches?q=${encodeURIComponent(q.trim())}`);
+        if (seq === this._bpSeq) this.bp.items = res.items;
+      } catch (e) { this.say(e.message, true); this.bp.items = []; }
+      if (seq === this._bpSeq) this.bp.loading = false;
+    },
+    searchBranches() { clearTimeout(this._bpT); this._bpT = setTimeout(() => this.loadBranchOpts(), 250); },
+    async pickRowBranch(name) {
+      const { g, r } = this.bp;
+      this.bp.busy = true;
+      try {
+        await this.call('PUT', `/api/targets/${g.id}/projects/${r.project_id}/branch`, { branch: name }, `${r.name} 改用 ${name}`);
+        this.bp.open = false;
+        await this.loadTask();
+      } catch (e) { /* call() already showed the error */ }
+      this.bp.busy = false;
+    },
+    async resetRowBranch(g, r) {
+      if (!(await this.ask({ title: '恢复默认分支', msg: `「${r.name}」不再单独用 ${r.branch}，改回环境默认的 ${g.target_branch}？`, ok: '恢复' }))) return;
+      await this.call('PUT', `/api/targets/${g.id}/projects/${r.project_id}/branch`, { branch: '' }, '已恢复默认分支');
+      await this.loadTask();
     },
     missing(g) { return g.rows.filter(r => r.enabled && r.merge_state === 'no_target'); },
     artifacts(g) { return g.rows.filter(r => r.artifact).map(r => r.artifact).join('\n'); },
@@ -722,6 +763,12 @@ createApp({
       await this.loadTask();
     },
     async runRow(g, r, mode) {
+      const br = r.eff_branch || g.target_branch;
+      const now = mode === 'deploy' && this.canDeployNow(g, r);
+      const q = mode === 'merge'
+        ? { title: '只合并这个工程', msg: `只合并「${r.name}」到 ${br}，不发布。`, ok: '开始合并' }
+        : { title: now ? '现在发布' : '只发布这个工程', msg: `把「${r.name}」发布到 ${g.jenkins_env}（分支 ${br}），不合并。`, ok: '发布' };
+      if (!(await this.ask(q))) return;
       await this.call('POST', `/api/targets/${g.id}/run`, { mode, project_ids: [r.project_id] });
       if (g.running) this.say('已开始发布');
       await this.loadTask();

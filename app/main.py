@@ -532,6 +532,7 @@ def _target_out(g, layout=None):
     base = db.get_settings().get("jenkins_url", "")
     for r in rows:
         eff = r["ptype"] or rules.detect_type(r["name"])
+        r["eff_branch"] = runner.eff_branch(g, r)
         r["type_label"] = rules.type_label(eff)
         r["rank"] = rules.type_rank(eff)
         r["wait_for"] = sorted(names[i] for i in pre.get(r["project_id"], ())) if r["enabled"] else []
@@ -816,6 +817,47 @@ def preflight(gid: int):
     return runner.preflight_all(gid)
 
 
+@app.get("/api/targets/{gid}/projects/{pid}/branches")
+def project_branches(gid: int, pid: int, q: str = ""):
+    """Branches of one project in GitLab, for picking another target branch when the default one is missing."""
+    p = db.q1("SELECT gitlab_path FROM projects WHERE id=?", (pid,))
+    if not p:
+        raise HTTPException(404, "工程不存在")
+    return {"items": GitLab().branches(p["gitlab_path"], q.strip())}
+
+
+class RowBranchIn(BaseModel):
+    branch: str = ""  # '' = go back to the target's own branch
+
+
+@app.put("/api/targets/{gid}/projects/{pid}/branch")
+def set_row_branch(gid: int, pid: int, b: RowBranchIn):
+    """Merge and deploy this one project against another branch than the target's. Checked in GitLab first."""
+    _must_idle(gid)
+    g = db.q1("SELECT * FROM targets WHERE id=?", (gid,))
+    row = next((r for r in runner.rows_of(gid) if r["project_id"] == pid), None)
+    if not g or not row:
+        raise HTTPException(404, "工程不存在")
+    br = clean_branch(b.branch)
+    if br == g["target_branch"]:
+        br = ""
+    gl = GitLab()
+    if br and not gl.branch(row["gitlab_path"], br):
+        raise HTTPException(400, f"分支 {br} 不存在")
+    db.run("UPDATE target_projects SET branch=? WHERE target_id=? AND project_id=?", (br, gid, pid))
+    row["branch"] = br
+    task = db.q1("SELECT * FROM tasks WHERE id=?", (g["task_id"],))
+    try:
+        res = runner.preflight_row(gl, task, g, row)
+    except GitLabError:
+        res = {"state": "todo", "msg": ""}
+    db.run(
+        "UPDATE target_projects SET merge_state=?, merge_msg=? WHERE target_id=? AND project_id=?",
+        (res["state"], res["msg"], gid, pid),
+    )
+    return {"ok": True, "branch": br, "state": res["state"]}
+
+
 class BranchIn(BaseModel):
     project_id: int
 
@@ -829,8 +871,9 @@ def create_branch(gid: int, b: BranchIn):
     if not info:
         raise HTTPException(404, "GitLab 上找不到这个工程")
     ref = info.get("default_branch") or "master"
+    tp = db.q1("SELECT branch FROM target_projects WHERE target_id=? AND project_id=?", (gid, b.project_id)) or {}
     try:
-        gl.create_branch(p["gitlab_path"], g["target_branch"], ref)
+        gl.create_branch(p["gitlab_path"], runner.eff_branch(g, tp), ref)
     except GitLabError as e:
         if e.status in (401, 403):
             raise HTTPException(403, "没有权限创建分支，请通知有权限的人")
