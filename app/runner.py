@@ -386,6 +386,7 @@ class Runner(threading.Thread):
 
         t0 = time.time()
         last_try = 0
+        told_conflict = False
         while True:
             self.sleep(0 if time.time() - t0 < 1 else 5)
             if self.merge_failed:
@@ -397,8 +398,14 @@ class Runner(threading.Thread):
             if st == "closed":
                 raise MRClosed()
             if mr.get("has_conflicts") or mr.get("detailed_merge_status") == "conflict":
-                self.upd(pid, merge_state="conflict", merge_msg="有冲突，请到 GitLab 解决后点「继续」")
-                raise Halt(f"{name}: 合并冲突，请先解决 {mr['web_url']}")
+                # the run does not end: this project waits, and carries on by itself once the conflict is solved in GitLab
+                self.upd(pid, merge_state="conflict", merge_msg="有冲突，请到 GitLab 解决，解决后自动继续")
+                if not told_conflict:
+                    told_conflict = True
+                    self.log(f"{name}: 合并冲突，请到 GitLab 解决，解决后自动继续 {mr['web_url']}", "warn")
+                    notify.notify("合并冲突", f"{name}：请到 GitLab 解决，解决后自动继续")
+                continue
+            told_conflict = False
             hp = mr.get("head_pipeline") or {}
             ps = hp.get("status", "")
             self.upd(pid, ci_state=ps, ci_url=hp.get("web_url", ""))

@@ -773,6 +773,13 @@ createApp({
       if (g.running) this.say('已开始发布');
       await this.loadTask();
     },
+    // the conflict is solved in GitLab: run this one project again, in the mode of the last run (merge, or merge and deploy)
+    async continueRow(g, r) {
+      const mode = g.run_mode === 'merge' ? 'merge' : 'all';
+      await this.call('POST', `/api/targets/${g.id}/run`, { mode, project_ids: [r.project_id] });
+      this.say(`「${r.name}」继续${mode === 'all' ? '合并并发布' : '合并'}`);
+      await this.loadTask();
+    },
     async stop(g) {
       const busy = g.rows.filter(r => ['building', 'queued'].includes(r.build_state)).length;
       const msg = `停止「${g.label}」？这会停止这个目标下所有勾选的工程（不影响其他目标）。\n已经合并的 MR 不会撤回。`

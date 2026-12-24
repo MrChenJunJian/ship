@@ -235,6 +235,7 @@
                 <a class="more" v-if="hasMore(r.merge_msg)" @click="toggleMsg('m'+g.id+'-'+r.project_id)">{{ openMsg['m'+g.id+'-'+r.project_id] ? '收起' : '详情' }}</a>
                 <div class="detail" v-if="openMsg['m'+g.id+'-'+r.project_id]">{{ r.merge_msg }}<div v-for="u in urls(r.merge_msg)" :key="u"><a :href="u" target="_blank">{{ u }} ↗</a></div></div>
               </div>
+              <button class="btn sm pri" v-if="r.merge_state==='conflict' && !g.running" @click="continueRow(g,r)" style="margin-top:4px" title="冲突解决后，从这个 MR 接着合并">继续</button>
               <button class="btn sm danger" v-if="canClose(r)" @click="closeMr(g,r)" style="margin-top:4px" title="关闭这个 MR，不合并">关闭 MR</button>
             </td>
             <td>

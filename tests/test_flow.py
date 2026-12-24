@@ -39,7 +39,7 @@ class FakeGL:
     branches = {}  # (path, branch) -> True
     ahead_n = {}
     mrs = {}
-    merge_mode = "ok"  # ok | conflict
+    merge_mode = "ok"  # ok | conflict | ci_failed
     ci_status = "success"
 
     def branch(self, path, name):
@@ -59,6 +59,8 @@ class FakeGL:
         m = self.mrs[path]
         if self.merge_mode == "conflict":
             return {**m, "has_conflicts": True}
+        if self.merge_mode == "ci_failed":
+            return {**m, "head_pipeline": {"status": "failed", "web_url": "http://ci"}, "detailed_merge_status": "ci_must_pass"}
         return {**m, "head_pipeline": {"status": "success", "web_url": "http://ci"}, "detailed_merge_status": "mergeable"}
 
     def merge_mr(self, path, iid):
@@ -207,20 +209,38 @@ def test_set_row_branch_endpoint(env, monkeypatch):
     assert next(x for x in runner.rows_of(gid) if x["project_id"] == pid)["branch"] == ""
 
 
-def test_conflict_stops(env):
+def test_conflict_waits_and_continues_by_itself(env):
     gid, pids = env
     FakeGL.merge_mode = "conflict"
-    # block 1 -> block 2 -> block 3: the later blocks must not be touched when the first conflicts
+    # block 1 -> block 2 -> block 3: the later blocks wait while the first has a conflict
     blocks.save([{"name": f"b{i}", "project_ids": [pids[n]]} for i, n in enumerate(["biz-commons", "biz-center-trade", "biz-mall-application"])])
     runner.start(gid, "all")
-    wait(gid)
+    for _ in range(50):
+        if any(r["merge_state"] == "conflict" for r in runner.rows_of(gid)):
+            break
+        time.sleep(0.1)
     rows = {r["name"]: r for r in runner.rows_of(gid)}
-    assert rows["biz-commons"]["merge_state"] == "conflict"
-    assert rows["biz-center-trade"]["merge_state"] == "todo" and "没有合并" in rows["biz-center-trade"]["merge_msg"]
-    assert rows["biz-mall-application"]["merge_state"] == "todo"
-    assert all(r["build_state"] == "todo" for r in rows.values())
-    assert not FakeJK.triggered
+    assert rows["biz-commons"]["merge_state"] == "conflict" and "自动继续" in rows["biz-commons"]["merge_msg"]
+    assert rows["biz-center-trade"]["merge_state"] == "waiting_dep"
+    assert gid in runner.RUNNERS and not FakeJK.triggered  # the run did not end
+    FakeGL.merge_mode = "ok"  # the conflict is solved in GitLab
+    wait(gid)
+    t = db.q1("SELECT * FROM targets WHERE id=?", (gid,))
+    assert t["run_state"] == "done", t["run_msg"]
+    assert all(r["merge_state"] == "done" and r["build_state"] == "success" for r in runner.rows_of(gid))
 
+
+def test_conflict_can_be_stopped(env):
+    gid, pids = env
+    FakeGL.merge_mode = "conflict"
+    runner.start(gid, "merge")
+    for _ in range(50):
+        if any(r["merge_state"] == "conflict" for r in runner.rows_of(gid)):
+            break
+        time.sleep(0.1)
+    assert runner.stop(gid)["stopped"]
+    wait(gid)
+    assert db.q1("SELECT * FROM targets WHERE id=?", (gid,))["run_state"] == "stopped"
 
 def test_stop_clears_progress(env):
     gid, pids = env

@@ -30,7 +30,7 @@ def test_run_end_is_recorded_with_details(env):
 
 def test_failed_run_is_recorded_and_log_can_be_cleared(env):
     gid, pids = env
-    FakeGL.merge_mode = "conflict"
+    FakeGL.merge_mode = "ci_failed"
     runner.start(gid, "merge")
     wait(gid)
     c = TestClient(app)
