@@ -75,11 +75,11 @@
       <div class="card tcard" v-for="t in shownTasks" :key="t.id" @click="openDetail(t.id)">
         <div class="bd">
           <div class="row" style="margin-bottom:8px">
-            <span class="tag pri" v-if="t.req_no">{{ t.req_no }}</span>
+            <span class="tag pri" v-if="t.req_no">{{ t.req_no }}<button class="cp" @click.stop="copy(t.req_no, '已复制需求编号')" title="复制需求编号"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></span>
             <span class="hint">{{ t.project_count }} 个工程</span>
             <span class="badge" :class="sqlPending(t) ? 'red' : 'green'" v-if="t.sql_count" :title="sqlPending(t) ? '还有环境没刷 SQL' : '所有环境都已刷'">{{ sqlPending(t) ? 'SQL 未刷' : 'SQL 已刷' }} · {{ t.sql_count }} 条</span>
           </div>
-          <div class="ttl">{{ t.req_name || '（未命名）' }}</div>
+          <div class="ttl">{{ t.req_name || '（未命名）' }}<button class="cp" v-if="t.req_name" @click.stop="copy(t.req_name, '已复制需求名称')" title="复制需求名称"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
           <div class="chip"><span class="g">⎇</span>{{ t.source_branch || '未填分支' }}</div>
           <template v-for="g in t.targets" :key="'f'+g.id"><div class="failline" v-if="g.run_state==='failed' && g.run_msg" :title="g.run_msg"><b>{{ g.label }}</b> {{ brief(g.run_msg) }}</div></template>
           <div class="mini" v-for="g in t.targets" :key="g.id">
@@ -109,8 +109,8 @@
     <div class="bar head">
       <div>
         <div class="row" style="gap:8px">
-          <span class="tag pri" v-if="task.req_no">{{ task.req_no }}</span>
-          <h2>{{ task.req_name || '（未命名）' }}</h2>
+          <span class="tag pri" v-if="task.req_no">{{ task.req_no }}<button class="cp" @click="copy(task.req_no, '已复制需求编号')" title="复制需求编号"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></span>
+          <h2>{{ task.req_name || '（未命名）' }}<button class="cp" v-if="task.req_name" @click="copy(task.req_name, '已复制需求名称')" title="复制需求名称" style="vertical-align:middle;margin-left:8px"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></h2>
         </div>
         <div class="row" style="margin-top:6px;gap:8px">
           <span class="chip"><span class="g">⎇</span>{{ task.source_branch }}<button class="cp" @click.stop="copy(task.source_branch, '已复制开发分支')" title="复制开发分支"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></span>

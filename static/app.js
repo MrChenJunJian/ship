@@ -316,7 +316,12 @@ createApp({
       }
       if (this.view === 'task' && this.task) {
         const g = gs.find(x => x.run_state === 'running');
-        if (g && g.rows) { const en = g.rows.filter(r => r.enabled); const d = en.filter(r => ['done', 'nochange'].includes(r.merge_state)).length + en.filter(r => r.build_state === 'success').length; document.title = `(${d}/${en.length * 2}) 运行中 · 发布助手`; return; }
+        if (g && g.rows) {  // same rule as the list: count only the steps that apply
+          const en = g.rows.filter(r => r.enabled);
+          const mt = en.filter(r => r.merge_state !== 'no_source'), bt = en.filter(r => !r.no_deploy);
+          const d = mt.filter(r => ['done', 'nochange'].includes(r.merge_state)).length + bt.filter(r => r.build_state === 'success').length;
+          document.title = `(${d}/${mt.length + bt.length}) 运行中 · 发布助手`; return;
+        }
       }
       document.title = running ? `(${done}/${all}) 运行中 · 发布助手` : '发布助手';
     },
