@@ -32,6 +32,9 @@
     <div class="bar">
       <div><h2>发布任务</h2><div class="sub">一个任务 = 一个需求，可以发布到多个环境</div></div>
       <div class="grow"></div>
+      <button class="btn pri" @click="openTask()">＋ 新建任务</button>
+    </div>
+    <div class="bar tools">
       <div class="search"><span>🔍</span><input id="q" v-model="query" @input="onSearch" @keydown.esc="query ? clearSearch() : $event.target.blur()" placeholder="搜索 需求编号 / 需求名称"><a v-if="query" @click="clearSearch" title="清空">✕</a></div>
       <div class="dd bdd" v-for="f in branchFilters" :key="f.k" :class="{open: menu==='b'+f.k}">
         <button class="bsel" :class="{on: f.val}" @click.stop="toggleBranchMenu(f.k)" :title="f.tip">
@@ -46,8 +49,11 @@
           </div>
         </div>
       </div>
+      <div class="filters inline" v-if="tasks.length">
+        <button class="fpill" v-for="f in filterDefs" :key="f.k" :class="{on: flt===f.k}" @click="flt=f.k">{{ f.t }} <b>{{ f.n }}</b></button>
+      </div>
+      <div class="grow"></div>
       <label class="hint check"><input type="checkbox" v-model="showArchived" @change="limit=30;loadTasks()"> 显示已归档</label>
-      <button class="btn pri" @click="openTask()">＋ 新建任务</button>
     </div>
 
     <div class="blank" v-if="loaded && !tasks.length && query">
@@ -62,9 +68,6 @@
     </div>
     <div class="hint" style="margin-bottom:10px" v-if="query && tasks.length">找到 {{ total }} 个任务</div>
 
-    <div class="filters" v-if="tasks.length">
-      <button class="fpill" v-for="f in filterDefs" :key="f.k" :class="{on: flt===f.k}" @click="flt=f.k">{{ f.t }} <b>{{ f.n }}</b></button>
-    </div>
     <div class="blank" v-if="tasks.length && !shownTasks.length">
       <div class="big">🧭</div>
       <div>这个筛选下没有任务</div>
@@ -72,29 +75,38 @@
     </div>
     <div class="grid" v-if="!loaded"><div class="skel skelcard" v-for="n in 6" :key="n"></div></div>
     <div class="grid">
-      <div class="card tcard" v-for="t in shownTasks" :key="t.id" @click="openDetail(t.id)">
+      <div class="card tcard" :class="cstate(t)" v-for="t in shownTasks" :key="t.id" @click="openDetail(t.id)">
         <div class="bd">
-          <div class="row" style="margin-bottom:8px">
+          <div class="thd">
             <span class="tag pri" v-if="t.req_no">{{ t.req_no }}<button class="cp" @click.stop="copy(t.req_no, '已复制需求编号')" title="复制需求编号"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></span>
-            <span class="hint">{{ t.project_count }} 个工程</span>
-            <span class="badge" :class="sqlPending(t) ? 'red' : 'green'" v-if="t.sql_count" :title="sqlPending(t) ? '还有环境没刷 SQL' : '所有环境都已刷'">{{ sqlPending(t) ? 'SQL 未刷' : 'SQL 已刷' }} · {{ t.sql_count }} 条</span>
+            <span class="grow"></span>
+            <span class="badge" :class="sqlPending(t) ? 'red' : 'green'" v-if="t.sql_count" :title="sqlPending(t) ? '还有环境没刷 SQL' : '所有环境都已刷'">{{ sqlPending(t) ? 'SQL 未刷' : 'SQL 已刷' }} · {{ t.sql_count }}</span>
           </div>
           <div class="ttl">{{ t.req_name || '（未命名）' }}<button class="cp" v-if="t.req_name" @click.stop="copy(t.req_name, '已复制需求名称')" title="复制需求名称"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
-          <div class="chip"><span class="g">⎇</span>{{ t.source_branch || '未填分支' }}</div>
           <template v-for="g in t.targets" :key="'f'+g.id"><div class="failline" v-if="g.run_state==='failed' && g.run_msg" :title="g.run_msg"><b>{{ g.label }}</b> {{ brief(g.run_msg) }}</div></template>
-          <div class="mini" v-for="g in t.targets" :key="g.id">
-            <div class="mini-hd">
-              <b>{{ g.label }}</b>
-              <span class="badge blue" v-if="g.run_state==='running'">运行中</span>
-              <span class="grow"></span>
-              <span class="hint">合并 {{ g.merge_total ? g.merged + '/' + g.merge_total : '无需' }} · 发布 {{ g.build_total ? g.built + '/' + g.build_total : '无需' }}</span>
+          <div class="envs" v-if="t.targets.length">
+            <div class="erow" v-for="g in t.targets.slice(0,3)" :key="g.id">
+              <b class="en"><i class="dot" v-if="g.run_state==='running'"></i>{{ g.label }}</b>
+              <div class="progress two">
+                <i class="m" :style="{width: pct(g.merged,g.merge_total)+'%'}"></i>
+                <i class="d" :style="{width: pct(g.built,g.build_total)+'%'}"></i>
+              </div>
+              <span class="num">合并 {{ g.merge_total ? g.merged + '/' + g.merge_total : '-' }} · 发布 {{ g.build_total ? g.built + '/' + g.build_total : '-' }}</span>
             </div>
-            <div class="progress two">
-              <i class="m" :style="{width: pct(g.merged,g.merge_total)+'%'}"></i>
-              <i class="d" :style="{width: pct(g.built,g.build_total)+'%'}"></i>
-            </div>
+            <details class="more" v-if="t.targets.length > 3" @click.stop>
+              <summary>还有 {{ t.targets.length - 3 }} 个环境</summary>
+              <div class="erow" v-for="g in t.targets.slice(3)" :key="g.id">
+                <b class="en"><i class="dot" v-if="g.run_state==='running'"></i>{{ g.label }}</b>
+                <div class="progress two">
+                  <i class="m" :style="{width: pct(g.merged,g.merge_total)+'%'}"></i>
+                  <i class="d" :style="{width: pct(g.built,g.build_total)+'%'}"></i>
+                </div>
+                <span class="num">合并 {{ g.merge_total ? g.merged + '/' + g.merge_total : '-' }} · 发布 {{ g.build_total ? g.built + '/' + g.build_total : '-' }}</span>
+              </div>
+            </details>
           </div>
-          <div class="hint" style="margin-top:12px" v-if="!t.targets.length">还没有发布目标</div>
+          <div class="hint tnone" v-else>还没有发布目标</div>
+          <div class="tft hint">{{ t.project_count }} 个工程</div>
         </div>
       </div>
     </div>

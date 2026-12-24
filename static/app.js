@@ -170,6 +170,7 @@ createApp({
   },
   methods: {
     pct(a, b) { return b ? Math.round(a * 100 / b) : 0; },
+  cstate(t) { const a = t.targets || []; return a.some(g => g.run_state === 'failed') ? 'st-bad' : a.some(g => g.run_state === 'running') ? 'st-run' : (a.length && a.every(g => g.build_total && g.built >= g.build_total)) ? 'st-ok' : ''; },
     // In-page confirm dialog (replaces window.confirm). ask('text' | {title, msg, rows, notes, ok, danger}) -> Promise<boolean>
     ask(o) {
       if (typeof o === 'string') o = { msg: o };

@@ -517,7 +517,7 @@ label.f>span.pw{margin:0;font-size:inherit;color:inherit;font-weight:inherit}
 .bsel.on .bl,.bsel.on .bv,.bsel.on .car{color:var(--pri)}
 .bddm{left:0;right:auto;min-width:240px;max-width:360px;padding:8px}
 .bddm .bfind{width:100%;border-radius:8px;padding:6px 10px;margin-bottom:6px;font-size:13px}
-.blist{max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:1px}
+.bddm .blist{max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:1px}
 .bddm .blist button{display:flex;align-items:center;justify-content:space-between;gap:10px;overflow:hidden;text-overflow:ellipsis}
 .bddm .blist button i{font-style:normal;color:var(--pri);flex:none}
 .bddm .blist button.cur{background:var(--pri-bg);color:var(--pri);font-weight:600}
@@ -532,3 +532,32 @@ label.f>span.pw{margin:0;font-size:inherit;color:inherit;font-weight:inherit}
 .bplist .bn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bplist i{font-style:normal;color:var(--pri)}
 .brtag{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+
+/* ---------- task list: compact layout */
+.bar.tools{margin:-6px 0 18px;gap:10px}
+.bar.tools .search{min-width:260px}
+.filters.inline{margin:0;gap:6px}
+.fpill{padding:4px 12px;font-size:13px}
+.grid{grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.tcard>.bd{padding:14px 16px 12px}
+.tcard::before{width:3px;opacity:1;background:var(--line)}
+.tcard.st-run::before{background:var(--pri)}
+.tcard.st-bad::before{background:var(--err)}
+.tcard.st-ok::before{background:var(--ok)}
+.tcard .thd{display:flex;align-items:center;gap:8px;margin-bottom:6px;min-height:22px}
+.tcard .ttl{font-size:15px;margin-bottom:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tcard .failline{margin-top:8px;padding:4px 10px;font-size:12px}
+.tcard .envs{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);display:grid;gap:6px}
+.erow{display:grid;grid-template-columns:minmax(44px,76px) 1fr auto;align-items:center;gap:10px;font-size:12.5px}
+.erow .en{display:inline-flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.erow .num{color:var(--sub);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.erow .progress{height:6px}
+.erow .dot{width:7px;height:7px;border-radius:50%;background:var(--pri);animation:pulse 1.2s infinite;flex:none}
+.tcard .more{margin-top:2px}
+.tcard .more summary{color:var(--sub);font-size:12px;cursor:pointer;list-style:none;padding:2px 0}
+.tcard .more summary:hover{color:var(--pri)}
+.tcard .more[open] summary{margin-bottom:6px}
+.tcard .more[open]>.erow{margin-top:6px}
+.tcard .tft{margin-top:10px;font-size:12px}
+.tcard .tnone{margin-top:12px}
+.skelcard{height:130px}
