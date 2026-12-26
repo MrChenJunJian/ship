@@ -248,3 +248,13 @@ def test_only_sql_blocks_are_read():
     # text with fences but none of them sql gives nothing; a Confluence page with no sql block gives nothing
     assert sqlx.extract("```java\nUPDATE t SET a = 1;\n```")["statements"] == []
     assert sqlx.extract("<p>INSERT INTO t(a) VALUES (1);</p>", is_html=True)["statements"] == []
+
+def test_confluence_markdown_macro_keeps_its_sql_blocks():
+    page = (
+        '<p><br /></p><ac:structured-macro ac:name="markdown" ac:schema-version="1"><ac:plain-text-body><![CDATA['
+        "## A -->|x| B\n\n库：`biz-center-trade`\n\n```sql\nALTER TABLE `t` ADD COLUMN `c` int;\n```\n\n"
+        "```java\nUPDATE t SET a = 1;\n```\n"
+        "]]></ac:plain-text-body></ac:structured-macro><table><tr><td>INSERT INTO noise (a) VALUES (1);</td></tr></table>"
+    )
+    r = sqlx.extract(page, is_html=True)
+    assert [(s["label"], s["db"]) for s in r["statements"]] == [("ALTER TABLE t", "biz-center-trade")]

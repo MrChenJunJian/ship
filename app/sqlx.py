@@ -54,7 +54,7 @@ _CODE_BODY = re.compile(r"<ac:plain-text-body>\s*<!\[CDATA\[(.*?)\]\]>\s*</ac:pl
 
 
 _CODE_MACRO = re.compile(
-    r"""<ac:structured-macro\b[^>]*?ac:name=["'](?:code|noformat)["'][^>]*>(?P<inner>.*?)</ac:structured-macro>""", re.S
+    r"""<ac:structured-macro\b[^>]*?ac:name=["'](?P<name>code|noformat|markdown)["'][^>]*>(?P<inner>.*?)</ac:structured-macro>""", re.S
 )
 _LANG_PARAM = re.compile(r"""<ac:parameter\s+ac:name=["']language["']\s*>\s*([^<\s]*)\s*</ac:parameter>""", re.I)
 
@@ -71,6 +71,9 @@ def html_to_text(storage: str, fence: bool = False) -> str:
     def keep_fenced(m):
         inner = m.group("inner")
         body = _CODE_BODY.search(inner)
+        if m.group("name") == "markdown":  # the whole page is Markdown text: keep it as is, its own ```sql fences stay
+            codes.append((body.group(1) if body else "").strip("\n"))
+            return f"\n\n\x00{len(codes) - 1}\x00\n\n"
         lang = _LANG_PARAM.search(inner)
         codes.append(f"```{lang.group(1).lower() if lang else ''}\n{(body.group(1) if body else '').strip(chr(10))}\n```")
         return f"\n\n\x00{len(codes) - 1}\x00\n\n"
