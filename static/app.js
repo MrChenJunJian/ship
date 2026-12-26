@@ -622,8 +622,11 @@ createApp({
       await this.loadTask();
     },
     async resetRow(g, r) {
-      if (!(await this.ask({ title: '重置状态', msg: `重置「${r.name}」的合并和发布状态？\n状态会回到「待合并」「未发布」，MR 和构建本身不会被删除。`, ok: '重置', danger: true }))) return;
+      if (!(await this.ask({ title: '重置状态', msg: `重置「${r.name}」的所有状态（合并、CI、发布、制品）和顶部报错？\nGitLab 里的 MR 和 Jenkins 构建不会被删除。`, ok: '重置', danger: true }))) return;
       await this.call('POST', `/api/targets/${g.id}/projects/${r.project_id}/reset`); await this.loadTask(); },
+    async resetAll(g) {
+      if (!(await this.ask({ title: '重置全部', msg: `重置「${g.label}」里所有工程的状态（合并、CI、发布、制品）和顶部报错？\nGitLab 里的 MR 和 Jenkins 构建不会被删除。`, ok: '全部重置', danger: true }))) return;
+      await this.call('POST', `/api/targets/${g.id}/reset`, null, '已重置'); await this.loadTask(); },
     async createBranch(g, r) {
       if (!(await this.ask(`在 ${r.name} 上从默认分支创建 ${g.target_branch}？`))) return;
       const res = await this.call('POST', `/api/targets/${g.id}/create_branch`, { project_id: r.project_id }, '已创建');

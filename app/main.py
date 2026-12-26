@@ -800,14 +800,31 @@ def set_enabled(gid: int, pid: int, b: EnabledIn):
     return {"ok": True}
 
 
+# everything a run writes on a row; the user's own choices (enabled, branch) stay
+_ROW_RESET = (
+    "UPDATE target_projects SET merge_state='todo', merge_msg='', mr_iid=NULL, mr_url='', merge_sha='', "
+    "ci_state='', ci_url='', needs_deploy=0, build_state='todo', build_msg='', build_no=NULL, build_url='', artifact='' "
+    "WHERE target_id=?"
+)
+
+
+def _reset_banner(gid):
+    db.run("UPDATE targets SET run_state='idle', run_msg='', run_mode='' WHERE id=?", (gid,))
+
+
 @app.post("/api/targets/{gid}/projects/{pid}/reset")
 def reset_row(gid: int, pid: int):
     _must_idle(gid)
-    db.run(
-        "UPDATE target_projects SET merge_state='todo', merge_msg='', build_state='todo', build_msg='' "
-        "WHERE target_id=? AND project_id=?",
-        (gid, pid),
-    )
+    db.run(_ROW_RESET + " AND project_id=?", (gid, pid))
+    _reset_banner(gid)
+    return {"ok": True}
+
+
+@app.post("/api/targets/{gid}/reset")
+def reset_target(gid: int):
+    _must_idle(gid)
+    db.run(_ROW_RESET, (gid,))
+    _reset_banner(gid)
     return {"ok": True}
 
 

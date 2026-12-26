@@ -48,6 +48,28 @@ def test_api_smoke(tmp_path, monkeypatch):
     assert d["targets"][0]["run_state"] == "failed" and "GitLab" in d["targets"][0]["run_msg"]
     time.sleep(0)
 
+    # reset wipes every run result and the top error; the user's own choices stay
+    dirty = ("UPDATE target_projects SET merge_state='ci_failed', merge_msg='m', mr_iid=1, mr_url='u', merge_sha='s', "
+             "ci_state='failed', ci_url='u', needs_deploy=1, build_state='failed', build_msg='m', build_no=2, build_url='u', "
+             "artifact='a.jar', branch='b' WHERE target_id=?")
+    clean = {"merge_state": "todo", "merge_msg": "", "mr_iid": None, "mr_url": "", "merge_sha": "", "ci_state": "",
+             "ci_url": "", "needs_deploy": 0, "build_state": "todo", "build_msg": "", "build_no": None, "build_url": "",
+             "artifact": "", "branch": "b"}
+
+    def rows():
+        return db.q("SELECT * FROM target_projects WHERE target_id=? ORDER BY project_id", (g0["id"],))
+
+    db.run(dirty, (g0["id"],))
+    one = rows()[0]["project_id"]
+    assert c.post(f"/api/targets/{g0['id']}/projects/{one}/reset").status_code == 200
+    got = rows()
+    assert {k: got[0][k] for k in clean} == clean and got[1]["ci_state"] == "failed"
+    g = db.q1("SELECT * FROM targets WHERE id=?", (g0["id"],))
+    assert (g["run_state"], g["run_msg"]) == ("idle", "")
+    assert c.post(f"/api/targets/{g0['id']}/reset").status_code == 200
+    assert all({k: r[k] for k in clean} == clean for r in rows())
+    assert [r["enabled"] for r in rows()].count(0) == 1
+
 
 def test_scan_branch(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "s2.db")

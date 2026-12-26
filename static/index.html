@@ -292,6 +292,7 @@
       <div class="ft act">
         <template v-if="!g.running">
           <button class="btn" @click="preflight(g)">🔍 预检</button>
+          <button class="btn" @click="resetAll(g)" title="清掉所有工程的状态和顶部报错">↺ 重置全部</button>
           <span class="step">
             <button class="btn" @click="start(g,'merge')"><i>1</i> 创建 MR 并合并</button>
             <span class="arr">→</span>
